@@ -906,6 +906,14 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
 
     self:broadcastQueueState(vehicle)
     self:startQueue(vehicle)
+
+    -- Printed unconditionally. Everything startQueue does after its guards is verbose-gated, so a
+    -- queue that quietly fails to start looks identical to one that started fine. These three
+    -- values say which it was without needing fqVerbose on beforehand -- and the failure only
+    -- shows up once, when someone presses Start.
+    print(string.format("[FieldQueue] After start: running=%s state=%s job=%d/%d",
+        tostring(queue.isRunning), tostring(queue.state),
+        queue.currentJobIndex or 0, #queue.jobs))
     return true
 end
 
@@ -958,9 +966,36 @@ function FieldQueue:stopQueue(vehicle)
         return
     end
     local queue = self:getOrCreateQueue(vehicle)
+    -- Clear our own flags FIRST. Every listener in FieldQueueSpec bails on `not queue.isRunning`,
+    -- so stopping AutoDrive and Courseplay below cannot bounce back in as a spurious error or as
+    -- an advance to the next job.
     queue.isRunning = false
     queue.state = FieldQueue.STATE.IDLE
-    FieldQueue.vlog(string.format("[FieldQueue] Queue stopped for %s", vehicle:getFullName() or "vehicle"))
+
+    -- ...then actually stop the vehicle. Previously this function only cleared the bookkeeping and
+    -- left AD and CP running, on the assumption that the player would stop them by hand and the
+    -- queue would notice. That is the wrong way round now the map menu can start a queue on a
+    -- vehicle nobody is sitting in: fqStop appeared to do nothing while the tractor drove on.
+    if vehicle.ad ~= nil and vehicle.ad.stateModule ~= nil
+            and vehicle.stopAutoDrive ~= nil and vehicle.ad.stateModule:isActive() then
+        local ok, err = pcall(function() vehicle:stopAutoDrive() end)
+        if not ok then
+            FieldQueue.vlog("[FieldQueue] stopAutoDrive failed: " .. tostring(err))
+        end
+    end
+
+    -- Courseplay runs as a base-game AI job, so it stops the same way CP's own hud button stops it.
+    if vehicle.getIsAIActive ~= nil and vehicle:getIsAIActive() then
+        local ok, err = pcall(function()
+            vehicle:stopCurrentAIJob(AIMessageSuccessStoppedByUser.new())
+        end)
+        if not ok then
+            FieldQueue.vlog("[FieldQueue] stopCurrentAIJob failed: " .. tostring(err))
+        end
+    end
+
+    print(string.format("[FieldQueue] Queue stopped for %s (AutoDrive and Courseplay stopped too)",
+        vehicle:getFullName() or "vehicle"))
     self:broadcastQueueState(vehicle)
 end
 
@@ -1831,13 +1866,43 @@ function FieldQueue:startQueueCmd()
     self:startQueue(vehicle)
 end
 
-function FieldQueue:stopQueueCmd()
-    local vehicle = self:getEnteredVehicle()
-    if vehicle == nil then
-        print("[FieldQueue] No vehicle entered!")
+-- fqStop [all]
+--
+-- Stops the entered vehicle's queue, as it always did. On foot it no longer just refuses: the map
+-- menu can start a queue on a vehicle nobody is sitting in, so "get in it first" is not always a
+-- reasonable answer. With no entered vehicle it reports what is running, and `fqStop all` stops
+-- every running queue.
+function FieldQueue:stopQueueCmd(arg)
+    local stopAll = arg ~= nil and tostring(arg):lower() == "all"
+
+    if not stopAll then
+        local vehicle = self:getEnteredVehicle()
+        if vehicle ~= nil then
+            self:stopQueue(vehicle)
+            return
+        end
+    end
+
+    local running = {}
+    for veh, queue in pairs(self.queues) do
+        if queue ~= nil and queue.isRunning then table.insert(running, veh) end
+    end
+
+    if #running == 0 then
+        print("[FieldQueue] No queue is running.")
         return
     end
-    self:stopQueue(vehicle)
+    if not stopAll then
+        print(string.format("[FieldQueue] Not in a vehicle. %d queue(s) running:", #running))
+        for _, veh in ipairs(running) do
+            print("   " .. (veh.getFullName ~= nil and veh:getFullName() or "vehicle"))
+        end
+        print("[FieldQueue] Use 'fqStop all', or get into the vehicle.")
+        return
+    end
+    for _, veh in ipairs(running) do
+        self:stopQueue(veh)
+    end
 end
 
 function FieldQueue:continueQueueCmd(jobIndexStr)

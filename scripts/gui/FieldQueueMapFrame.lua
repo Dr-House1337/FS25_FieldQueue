@@ -90,6 +90,30 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnStart", "Start queue"),
         callback = function() self:onClickStartQueue() end,
     }
+    self.btnStop = {
+        inputAction = InputAction.MENU_ACCEPT,
+        text = txt("fq_mapBtnStop", "Stop queue"),
+        callback = function() self:onClickStopQueue() end,
+    }
+end
+
+-- Whether the vehicle this page is acting for is currently running a queue. Drives whether the
+-- footer offers Start or Stop, so the menu can stop a job it started on a vehicle the player is
+-- not sitting in -- which was previously only possible from the console.
+function FieldQueueMapFrame:isQueueRunning()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then return false end
+    local queue = FieldQueue.queues ~= nil and FieldQueue.queues[vehicle] or nil
+    return queue ~= nil and queue.isRunning == true
+end
+
+function FieldQueueMapFrame:onClickStopQueue()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then return end
+    FieldQueue:stopQueue(vehicle)
+    self:setStatus("Queue stopped")
+    self:refreshPanel()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
 end
 
 function FieldQueueMapFrame:getHasCustomMenuButtons()
@@ -100,7 +124,12 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     if self.btnBack == nil then return nil end
     local buttons = { self.btnBack }
     -- Only offer what is actually possible right now: a footer full of actions that do nothing is
-    -- worse than a short one.
+    -- worse than a short one. While a queue runs, Stop replaces Start rather than sitting beside
+    -- it, since starting again is not a thing you can do to a running queue.
+    if self:isQueueRunning() then
+        table.insert(buttons, self.btnStop)
+        return buttons
+    end
     if self.selectedField ~= nil then table.insert(buttons, self.btnAdd) end
     if #self.queue > 0 then
         table.insert(buttons, self.btnRemove)

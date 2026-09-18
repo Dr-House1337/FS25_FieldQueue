@@ -91,5 +91,6 @@
         <text name="fq_mapBtnAdd" text="Feld hinzufügen"/>
         <text name="fq_mapBtnRemove" text="Entfernen"/>
         <text name="fq_mapBtnStart" text="Queue starten"/>
+        <text name="fq_mapBtnStop" text="Queue stoppen"/>
     </texts>
 </l10n>
