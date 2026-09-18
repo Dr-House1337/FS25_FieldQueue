@@ -100,5 +100,9 @@
         <text name="fq_mapRoleFillup" text="Refill at"/>
         <text name="fq_mapRoleDump" text="Dump at"/>
         <text name="fq_mapRoleSource" text="Load at"/>
+        <text name="fq_mapBtnPick" text="Pick on map"/>
+        <text name="fq_mapBtnPickCancel" text="Cancel"/>
+        <text name="fq_mapPickHint" text="Click the map near: %s"/>
+        <text name="fq_mapPickNone" text="No destination near there - try closer to one"/>
     </texts>
 </l10n>

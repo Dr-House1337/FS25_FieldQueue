@@ -358,9 +358,10 @@ end
 function FieldQueueFields:invalidate()
     self.fields         = nil
     self.fieldOrder     = nil
-    self.builtWithCpEnv = nil
-    self.markersByField = nil
-    self.fieldByMarker  = nil
+    self.builtWithCpEnv  = nil
+    self.markersByField  = nil
+    self.fieldByMarker   = nil
+    self.markerPositions = nil
 end
 
 function FieldQueueFields:getFields(vehicle)
@@ -543,6 +544,27 @@ function FieldQueueFields:resolveMarkers(vehicle)
     self.markersByField = byField
     self.fieldByMarker  = byMarker
     return byField, byMarker
+end
+
+-- Every AutoDrive destination with its position, cached. Exposed because the map page needs to
+-- answer "which destination did the player just click near?", which is the only way of choosing one
+-- that scales: this map has around 250 markers, and cycling a selector through them is unusable.
+function FieldQueueFields:getMarkerPositions(vehicle)
+    if self.markerPositions == nil then
+        self.markerPositions = readAdMarkerPositions(vehicle) or {}
+    end
+    return self.markerPositions
+end
+
+-- Nearest destination to a point, within maxDist metres. Returns the marker and the distance.
+function FieldQueueFields:getNearestMarker(x, z, vehicle, maxDist)
+    local best, bestD = nil, (maxDist or 150)
+    for _, m in ipairs(self:getMarkerPositions(vehicle)) do
+        local dx, dz = m.x - x, m.z - z
+        local d = math.sqrt(dx * dx + dz * dz)
+        if d <= bestD then best, bestD = m, d end
+    end
+    return best, bestD
 end
 
 function FieldQueueFields:getMarkersForField(key, vehicle)

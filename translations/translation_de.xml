@@ -100,5 +100,9 @@
         <text name="fq_mapRoleFillup" text="Befüllen bei"/>
         <text name="fq_mapRoleDump" text="Abkippen bei"/>
         <text name="fq_mapRoleSource" text="Laden bei"/>
+        <text name="fq_mapBtnPick" text="Auf Karte wählen"/>
+        <text name="fq_mapBtnPickCancel" text="Abbrechen"/>
+        <text name="fq_mapPickHint" text="Auf der Karte anklicken: %s"/>
+        <text name="fq_mapPickNone" text="Kein Ziel in der Nähe - näher an ein Ziel klicken"/>
     </texts>
 </l10n>

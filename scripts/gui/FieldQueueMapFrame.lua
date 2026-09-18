@@ -16,6 +16,11 @@ local FieldQueueMapFrame_mt = Class(FieldQueueMapFrame, TabbedMenuFrameElement)
 
 FieldQueueMapFrame.NAME = "FieldQueueMapFrame"
 
+-- Sentinel for the course row's "generate" entry. A distinct value rather than nil, because nil is
+-- indistinguishable from "nothing chosen" and that is what made regeneration impossible: the job
+-- fell back to whatever was already stored at the vehicle's width.
+FieldQueueMapFrame.GENERATE = "__generate__"
+
 -- The job modes FieldQueue runs, and what each one needs beyond a field and a course.
 --
 -- adMode is AutoDrive's mode number and is what the queue runner switches on, so these values are
@@ -118,6 +123,16 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnStop", "Stop queue"),
         callback = function() self:onClickStopQueue() end,
     }
+    self.btnPick = {
+        inputAction = InputAction.MENU_EXTRA_2,
+        text = txt("fq_mapBtnPick", "Pick on map"),
+        callback = function() self:onClickPick() end,
+    }
+    self.btnPickCancel = {
+        inputAction = InputAction.MENU_CANCEL,
+        text = txt("fq_mapBtnPickCancel", "Cancel picking"),
+        callback = function() self:cancelPicking() end,
+    }
 end
 
 -- Whether the vehicle this page is acting for is currently running a queue. Drives whether the
@@ -153,7 +168,17 @@ function FieldQueueMapFrame:getMenuButtonInfo()
         table.insert(buttons, self.btnStop)
         return buttons
     end
-    if self.selectedField ~= nil then table.insert(buttons, self.btnAdd) end
+    -- While picking, the footer shows only the way out of it. Leaving Add and Start sitting there
+    -- invites pressing one mid-pick and wondering why the map click did something else.
+    if self.picking ~= nil then
+        table.insert(buttons, self.btnPickCancel)
+        table.insert(buttons, self.btnPick)
+        return buttons
+    end
+    if self.selectedField ~= nil then
+        table.insert(buttons, self.btnAdd)
+        table.insert(buttons, self.btnPick)
+    end
     if #self.queue > 0 then
         table.insert(buttons, self.btnRemove)
         table.insert(buttons, self.btnStart)
@@ -279,6 +304,9 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:onClickMap(element, worldX, worldZ)
+    -- While a destination row is armed the click means "that one", not "select this field".
+    if self:applyPick(worldX, worldZ) then return true end
+
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(worldX, worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f -> %s",
@@ -297,6 +325,9 @@ end
 -- ground is onClickMap's business.
 function FieldQueueMapFrame:onClickHotspot(element, hotspot)
     if hotspot == nil or hotspot.worldX == nil or hotspot.worldZ == nil then return false end
+    -- Clicking an icon while picking is the most natural way to choose a destination, so it feeds
+    -- the same path as a click on open map.
+    if self:applyPick(hotspot.worldX, hotspot.worldZ) then return true end
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(hotspot.worldX, hotspot.worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] hotspot click: x=%.1f z=%.1f -> %s",
@@ -421,8 +452,13 @@ function FieldQueueMapFrame:onClickStartQueue()
     -- vehicle's own width.
     local missing = {}
     for _, job in ipairs(self.queue) do
-        local w = job.courseWidth or width
-        if FieldQueueCourses:get(job.fieldKey, w) == nil then
+        if job.courseWidth == FieldQueueMapFrame.GENERATE then
+            -- Explicitly asked for a fresh course: drop the stored one so generation cannot be
+            -- skipped, and so the new course replaces it in the library rather than sitting beside
+            -- it as a duplicate key.
+            FieldQueueCourses:remove(FieldQueueCourses.libKey(job.fieldKey, width))
+            table.insert(missing, job.fieldKey)
+        elseif FieldQueueCourses:get(job.fieldKey, job.courseWidth or width) == nil then
             table.insert(missing, job.fieldKey)
         end
     end
@@ -468,7 +504,10 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
     for _, job in ipairs(self.queue) do
         local key = job.fieldKey
         local field = FieldQueueFields:getField(key, vehicle)
-        local entry = FieldQueueCourses:get(key, job.courseWidth or width)
+        -- A job set to regenerate has just been generated at the vehicle's width above.
+        local jobWidth = job.courseWidth
+        if jobWidth == nil or jobWidth == FieldQueueMapFrame.GENERATE then jobWidth = width end
+        local entry = FieldQueueCourses:get(key, jobWidth)
 
         -- The destination chosen when the job was queued wins. Only fall back to the automatic
         -- match if none was chosen, so a hand-picked marker is never quietly overruled.
@@ -608,15 +647,109 @@ function FieldQueueMapFrame:currentMode()
     return FieldQueueMapFrame.MODES[ix] or FieldQueueMapFrame.MODES[1]
 end
 
--- Every AutoDrive destination, for the rows where the choice is not constrained to one field:
--- a fillup point or a dump is rarely anywhere near the field being worked.
-function FieldQueueMapFrame:allMarkerNames()
-    local names = {}
-    for name, _ in pairs(FieldQueue.adMarkers or {}) do
-        table.insert(names, name)
+-- Every AutoDrive destination, NEAREST FIRST relative to the selected field.
+--
+-- Alphabetical order is useless here: this map has around 250 destinations, and the one you want
+-- for a dump or a refill is almost always among the closest few to the field being worked. Sorting
+-- by distance turns "cycle through 250" into "it is usually the first or second".
+function FieldQueueMapFrame:allMarkerNames(vehicle, nearX, nearZ)
+    local positions = FieldQueueFields:getMarkerPositions(vehicle)
+    local out = {}
+    for _, m in ipairs(positions) do
+        local d = nil
+        if nearX ~= nil then
+            local dx, dz = m.x - nearX, m.z - nearZ
+            d = math.sqrt(dx * dx + dz * dz)
+        end
+        table.insert(out, { name = m.name, dist = d })
     end
-    table.sort(names)
-    return names
+    if #out == 0 then
+        -- No live AutoDrive graph: fall back to the cached name list so the row is not empty.
+        for name, _ in pairs(FieldQueue.adMarkers or {}) do
+            table.insert(out, { name = name })
+        end
+    end
+    table.sort(out, function(a, b)
+        if a.dist ~= nil and b.dist ~= nil and a.dist ~= b.dist then return a.dist < b.dist end
+        if (a.dist == nil) ~= (b.dist == nil) then return a.dist ~= nil end
+        return a.name < b.name
+    end)
+    return out
+end
+
+--------------------------------------------------------
+-- Picking a destination on the map
+--------------------------------------------------------
+
+-- Cycling a selector is fine for five modes and hopeless for 250 destinations. The map already
+-- shows where every destination is, so the natural way to choose one is to point at it: arm a row,
+-- click near the destination, done. The click does not have to be accurate -- the nearest
+-- destination within range wins -- because pixel-hunting a small icon is its own annoyance.
+function FieldQueueMapFrame:pickTargets()
+    local mode = self:currentMode()
+    local list = { { row = "target", label = i18n("fq_mapLblTarget", "Field destination") } }
+    if mode.second ~= nil then
+        table.insert(list, { row = "second", label = i18n(mode.second.key, mode.second.fallback) })
+    end
+    return list
+end
+
+function FieldQueueMapFrame:onClickPick()
+    local targets = self:pickTargets()
+    if #targets == 0 then return end
+    -- Repeated presses walk through the rows that can be picked, so one button serves every mode.
+    local ix = (self.pickingIndex or 0) + 1
+    if ix > #targets then
+        self:cancelPicking()
+        return
+    end
+    self.pickingIndex = ix
+    self.picking = targets[ix].row
+    self:setStatus(string.format(i18n("fq_mapPickHint", "Click the map near: %s"), targets[ix].label))
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+function FieldQueueMapFrame:cancelPicking()
+    self.picking = nil
+    self.pickingIndex = nil
+    self:setStatus("")
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+-- Assign the destination nearest the click to the armed row. Returns true when it consumed the
+-- click, so the map handler knows not to treat it as a field selection as well.
+function FieldQueueMapFrame:applyPick(worldX, worldZ)
+    if self.picking == nil then return false end
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    local marker, dist = FieldQueueFields:getNearestMarker(worldX, worldZ, vehicle, 200)
+    if marker == nil then
+        self:setStatus(i18n("fq_mapPickNone", "No destination near there - try closer to one"))
+        return true
+    end
+
+    if self.picking == "target" then
+        self.chosenTarget = marker.name
+    else
+        self.chosenSecond = marker.name
+    end
+    self:setStatus(string.format("%s  (%.0f m)", marker.name, dist))
+
+    -- Move straight on to the next row that needs a destination, so setting up a two-marker mode
+    -- is two clicks rather than two clicks and two button presses.
+    local targets = self:pickTargets()
+    if (self.pickingIndex or 1) < #targets then
+        self.pickingIndex = self.pickingIndex + 1
+        self.picking = targets[self.pickingIndex].row
+        self:setStatus(string.format(i18n("fq_mapPickHint", "Click the map near: %s"),
+            targets[self.pickingIndex].label))
+    else
+        self.picking = nil
+        self.pickingIndex = nil
+    end
+
+    self:refreshSettings()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+    return true
 end
 
 -- Fill types this vehicle can actually carry. Offering the full game list would mostly offer
@@ -691,10 +824,14 @@ function FieldQueueMapFrame:refreshSettings()
                 end
             end
         end
-        -- Then every other destination, so a field whose automatic match is wrong -- or which has
-        -- none at all -- can still be given one by hand.
-        for _, name in ipairs(self:allMarkerNames()) do
-            if not seen[name] then table.insert(targetNames, { name = name, label = name }) end
+        -- Then every other destination, nearest the field first, so a field whose automatic match
+        -- is wrong -- or which has none at all -- can still be given one without cycling far.
+        for _, m in ipairs(self:allMarkerNames(vehicle, field.dx, field.dz)) do
+            if not seen[m.name] then
+                seen[m.name] = true
+                table.insert(targetNames, { name = m.name,
+                    label = m.dist ~= nil and string.format("%s  (%.0f m)", m.name, m.dist) or m.name })
+            end
         end
     end
     self.targetChoices = targetNames
@@ -705,8 +842,11 @@ function FieldQueueMapFrame:refreshSettings()
     if self.rowSecond ~= nil then self.rowSecond:setVisible(needsSecond) end
     if needsSecond then
         local all = {}
-        for _, name in ipairs(self:allMarkerNames()) do
-            table.insert(all, { name = name, label = name })
+        local fx = field ~= nil and field.dx or nil
+        local fz = field ~= nil and field.dz or nil
+        for _, m in ipairs(self:allMarkerNames(vehicle, fx, fz)) do
+            table.insert(all, { name = m.name,
+                label = m.dist ~= nil and string.format("%s  (%.0f m)", m.name, m.dist) or m.name })
         end
         self.secondChoices = all
         self:applyChoices(self.secondOption, all, self.chosenSecond)
@@ -740,10 +880,18 @@ function FieldQueueMapFrame:refreshSettings()
         end
     end
     if field ~= nil then
+        -- "Generate" is a distinct choice from any stored variant, including one at this very
+        -- width: picking it must produce a FRESH course. Previously it resolved back to whatever
+        -- was stored at the vehicle's width, so a field that already had a course could never be
+        -- regenerated -- which is exactly what you need after changing headland count, row
+        -- direction or work width in Courseplay.
         local width = FieldQueueCourses.getWorkWidth(vehicle)
+        local exists = width ~= nil and FieldQueueCourses:get(field.key, width) ~= nil
         table.insert(courseChoices, {
-            name = nil,
-            label = width ~= nil and string.format("generate at %.1f m", width) or "generate",
+            name = FieldQueueMapFrame.GENERATE,
+            label = width ~= nil
+                and string.format("%s %.1f m", exists and "regenerate at" or "generate at", width)
+                or "generate",
         })
     end
     self.courseChoices = courseChoices
