@@ -16,6 +16,31 @@ local FieldQueueMapFrame_mt = Class(FieldQueueMapFrame, TabbedMenuFrameElement)
 
 FieldQueueMapFrame.NAME = "FieldQueueMapFrame"
 
+-- The job modes FieldQueue runs, and what each one needs beyond a field and a course.
+--
+-- adMode is AutoDrive's mode number and is what the queue runner switches on, so these values are
+-- not ours to renumber. `second` names the role of the job's second AutoDrive marker, which is why
+-- one relabelling row can serve every mode instead of each mode owning a panel: the second marker
+-- is a fillup point for fertilising and a dump point for an unloader, but it is the same field on
+-- the job either way.
+-- Declared here because it is used from the very first methods below; a Lua local is only in scope
+-- from its definition onward.
+local function i18n(key, fallback)
+    return (key ~= nil and g_i18n:hasText(key)) and g_i18n:getText(key) or fallback
+end
+
+FieldQueueMapFrame.MODES = {
+    { adMode = 1, key = "fq_modeSimple",    fallback = "Fieldwork" },
+    { adMode = 2, key = "fq_modeLadewagen", fallback = "Forage wagon",
+      second = { key = "fq_mapRoleUnload", fallback = "Unload at" } },
+    { adMode = 4, key = "fq_modeDuengen",   fallback = "Fertilize",
+      second = { key = "fq_mapRoleFillup", fallback = "Refill at" }, needsFillType = true },
+    { adMode = 5, key = "fq_modeUnloader",  fallback = "Combine unloader",
+      second = { key = "fq_mapRoleDump",   fallback = "Dump at" }, needsWait = true },
+    { adMode = 3, key = "fq_modeSupplier",  fallback = "Supplier",
+      second = { key = "fq_mapRoleSource", fallback = "Load at" } },
+}
+
 function FieldQueueMapFrame.new(target, customMt)
     local self = TabbedMenuFrameElement.new(target, customMt or FieldQueueMapFrame_mt)
     self.name          = FieldQueueMapFrame.NAME
@@ -43,9 +68,7 @@ function FieldQueueMapFrame:initialize(menu)
     -- Backing arrays for the two SmoothLists. Rows are plain strings; the lists exist so the panel
     -- grows with the data instead of being capped at however many Text elements the XML happens to
     -- declare -- a big field really can have four or five entrances.
-    self.markerRows = {}
-    self.courseRows = {}
-    self.queueRows  = {}
+    self.queueRows = {}
 
     -- The queue being built here: an ordered list of field KEYS, not names and not jobs. Keys
     -- survive save/load and are resolved to an AutoDrive marker and a course only at start time,
@@ -143,17 +166,12 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:getNumberOfItemsInSection(list, section)
-    if list == self.markerList then return #self.markerRows end
-    if list == self.courseList then return #self.courseRows end
-    if list == self.queueList  then return #self.queueRows end
+    if list == self.queueList then return #self.queueRows end
     return 0
 end
 
 function FieldQueueMapFrame:populateCellForItemInSection(list, section, index, cell)
-    local rows = self.markerRows
-    if list == self.courseList then rows = self.courseRows
-    elseif list == self.queueList then rows = self.queueRows end
-    local text = rows[index]
+    local text = self.queueRows[index]
     if text ~= nil and cell.attributes ~= nil and cell.attributes.listItemText ~= nil then
         cell.attributes.listItemText:setText(text)
     end
@@ -207,12 +225,26 @@ function FieldQueueMapFrame:onFrameOpen()
     FieldQueueFields:resolveMarkers(vehicle)
 
     -- Bind the lists once the elements exist. reloadData in refreshPanel does the rest.
-    if self.markerList ~= nil then self.markerList:setDataSource(self) end
-    if self.courseList ~= nil then self.courseList:setDataSource(self) end
-    if self.queueList  ~= nil then self.queueList:setDataSource(self) end
+    if self.queueList ~= nil then self.queueList:setDataSource(self) end
 
     self:setStaticLabels()
     self:refreshPanel()
+end
+
+-- Reordering is on keys rather than footer buttons: the footer is already carrying Back, Add,
+-- Remove and Start, and up/down is a per-row nudge you repeat, which suits a key better than a
+-- button you have to aim at.
+function FieldQueueMapFrame:keyEvent(unicode, sym, modifier, isDown)
+    if isDown and #self.queue > 1 then
+        if sym == Input.KEY_pageup then
+            self:moveQueueEntry(-1)
+            return
+        elseif sym == Input.KEY_pagedown then
+            self:moveQueueEntry(1)
+            return
+        end
+    end
+    FieldQueueMapFrame:superClass().keyEvent(self, unicode, sym, modifier, isDown)
 end
 
 function FieldQueueMapFrame:onFrameClose()
@@ -238,8 +270,6 @@ function FieldQueueMapFrame:setStaticLabels()
     end
     setText(self.panelTitle,  "fq_mapTitle",       "Field Queue")
     setText(self.lblField,    "fq_mapLblField",    "Field")
-    setText(self.lblMarkers,  "fq_mapLblMarkers",  "AutoDrive destinations")
-    setText(self.lblCourses,  "fq_mapLblCourses",  "Stored courses")
     setText(self.lblQueue,    "fq_mapLblQueue",    "Queue")
     setText(self.lblVehicle,  "fq_mapLblVehicle",  "Working vehicle")
 end
@@ -300,17 +330,53 @@ end
 function FieldQueueMapFrame:onClickAddField()
     local field = self.selectedField
     if field == nil then return end
+    self:readSettings()
+    local mode = self:currentMode()
+
     -- A field twice in a row would drive out and back for nothing. Further apart it is legitimate
     -- (cultivate, then sow later in the same queue), so only the immediate repeat is refused.
-    if self.queue[#self.queue] == field.key then
+    local last = self.queue[#self.queue]
+    if last ~= nil and last.fieldKey == field.key and last.adMode == mode.adMode then
         self:setStatus(string.format("%s is already the last entry", field.name))
         return
     end
-    table.insert(self.queue, field.key)
+    if mode.second ~= nil and self.chosenSecond == nil then
+        self:setStatus(i18n(mode.second.key, mode.second.fallback) .. " is required for this mode")
+        return
+    end
+    if mode.needsFillType and self.chosenFill == nil then
+        self:setStatus("Pick a fill type for this mode")
+        return
+    end
+
+    -- Store the whole job, not just the field: with per-mode markers a queue entry is a decision,
+    -- and re-deriving it later from the field alone would lose the choices made here.
+    table.insert(self.queue, {
+        fieldKey     = field.key,
+        adMode       = mode.adMode,
+        adTargetName = self.chosenTarget,
+        adSecondName = self.chosenSecond,
+        fillTypeName = self.chosenFill,
+        courseWidth  = self.chosenCourseWidth,
+    })
     self.queueIndex = #self.queue
     self:setStatus(string.format("Added %s  (%d in queue)", field.name, #self.queue))
     self:refreshPanel()
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+-- Move the highlighted entry. Order is the whole point of a queue, and rebuilding it by deleting
+-- and re-adding loses every per-job setting.
+function FieldQueueMapFrame:moveQueueEntry(delta)
+    local n = #self.queue
+    if n < 2 then return end
+    local from = math.min(math.max(self.queueIndex or 1, 1), n)
+    local to = from + delta
+    if to < 1 or to > n then return end
+    self.queue[from], self.queue[to] = self.queue[to], self.queue[from]
+    self.queueIndex = to
+    self:refreshPanel()
+    if self.queueList ~= nil then self.queueList:setSelectedIndex(to) end
 end
 
 function FieldQueueMapFrame:onClickRemoveField()
@@ -350,10 +416,14 @@ function FieldQueueMapFrame:onClickStartQueue()
         return
     end
 
+    -- A job may have been queued against a specific stored variant (the swather's wider course for
+    -- a pickup header, say), so only fields left on "generate" need generating, and then at the
+    -- vehicle's own width.
     local missing = {}
-    for _, key in ipairs(self.queue) do
-        if FieldQueueCourses:get(key, width) == nil then
-            table.insert(missing, key)
+    for _, job in ipairs(self.queue) do
+        local w = job.courseWidth or width
+        if FieldQueueCourses:get(job.fieldKey, w) == nil then
+            table.insert(missing, job.fieldKey)
         end
     end
 
@@ -395,16 +465,24 @@ end
 -- multiplayer.
 function FieldQueueMapFrame:buildAndStart(vehicle, width)
     local jobs = {}
-    for _, key in ipairs(self.queue) do
+    for _, job in ipairs(self.queue) do
+        local key = job.fieldKey
         local field = FieldQueueFields:getField(key, vehicle)
-        local marker = FieldQueueFields:getBestMarkerForField(key, vehicle)
-        local entry = FieldQueueCourses:get(key, width)
+        local entry = FieldQueueCourses:get(key, job.courseWidth or width)
+
+        -- The destination chosen when the job was queued wins. Only fall back to the automatic
+        -- match if none was chosen, so a hand-picked marker is never quietly overruled.
+        local targetName = job.adTargetName
+        if targetName == nil then
+            local marker = FieldQueueFields:getBestMarkerForField(key, vehicle)
+            targetName = marker ~= nil and marker.name or nil
+        end
 
         if field == nil or entry == nil then
             self:setStatus("Internal error: " .. tostring(key) .. " has no field or course")
             return
         end
-        if marker == nil then
+        if targetName == nil then
             self:setStatus(string.format("%s has no AutoDrive destination - pick one first",
                 field.name))
             return
@@ -414,9 +492,12 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
         FieldQueue.courses[courseName] = entry.course
 
         table.insert(jobs, {
-            adTargetName = marker.name,
+            adTargetName = targetName,
             cpCourseName = courseName,
-            adMode       = 1,          -- plain fieldwork; the other modes need their own markers
+            adMode       = job.adMode or 1,
+            adSecondName = job.adSecondName,
+            fillTypeName = job.fillTypeName,
+            adWaitName   = job.adWaitName,
             fieldKey     = key,        -- kept so a saved queue can be rebuilt from fields later
         })
     end
@@ -487,8 +568,8 @@ function FieldQueueMapFrame.diagCmd()
     -- The panel writes through a guarded setter, so an id that failed to bind swallows its text
     -- silently and the page just looks like it ignored the click. Name any that are missing.
     local missing = {}
-    for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMarkers", "markerList",
-                          "lblCourses", "courseList", "lblVehicle", "valVehicle", "hint",
+    for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMode", "modeOption",
+                          "targetOption", "courseOption", "lblVehicle", "valVehicle", "hint",
                           "infoPanel" }) do
         if page[id] == nil then table.insert(missing, id) end
     end
@@ -518,6 +599,186 @@ addConsoleCommand("fqMapDiag", "FieldQueue: report map page state", "diagCmd", F
 
 local TIER_TEXT = { [1] = "by name", [2] = "near", [3] = "on field" }
 
+--------------------------------------------------------
+-- Job settings rows
+--------------------------------------------------------
+
+function FieldQueueMapFrame:currentMode()
+    local ix = self.modeOption ~= nil and self.modeOption:getState() or 1
+    return FieldQueueMapFrame.MODES[ix] or FieldQueueMapFrame.MODES[1]
+end
+
+-- Every AutoDrive destination, for the rows where the choice is not constrained to one field:
+-- a fillup point or a dump is rarely anywhere near the field being worked.
+function FieldQueueMapFrame:allMarkerNames()
+    local names = {}
+    for name, _ in pairs(FieldQueue.adMarkers or {}) do
+        table.insert(names, name)
+    end
+    table.sort(names)
+    return names
+end
+
+-- Fill types this vehicle can actually carry. Offering the full game list would mostly offer
+-- things the spreader cannot hold.
+function FieldQueueMapFrame:availableFillTypes(vehicle)
+    local out, seen = {}, {}
+    if vehicle == nil or vehicle.getFillUnits == nil then return out end
+    local function scan(v)
+        if v == nil or v.getFillUnits == nil then return end
+        local okUnits, units = pcall(function() return v:getFillUnits() end)
+        if not okUnits or units == nil then return end
+        for i = 1, #units do
+            local okTypes, types = pcall(function() return v:getFillUnitSupportedFillTypes(i) end)
+            if okTypes and types ~= nil then
+                for idx, supported in pairs(types) do
+                    if supported and not seen[idx] then
+                        local ft = g_fillTypeManager:getFillTypeByIndex(idx)
+                        if ft ~= nil and ft.name ~= nil then
+                            seen[idx] = true
+                            table.insert(out, { name = ft.name,
+                                title = g_fillTypeManager:getFillTypeTitleByIndex(idx) or ft.name })
+                        end
+                    end
+                end
+            end
+        end
+        if v.getAttachedImplements ~= nil then
+            for _, impl in ipairs(v:getAttachedImplements()) do
+                if impl.object ~= nil then scan(impl.object) end
+            end
+        end
+    end
+    scan(vehicle)
+    table.sort(out, function(a, b) return a.title < b.title end)
+    return out
+end
+
+-- Rebuild every selector for the currently selected field. Selections are preserved by VALUE
+-- where possible, so cycling the mode does not silently reset the markers already chosen.
+function FieldQueueMapFrame:refreshSettings()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    local field = self.selectedField
+
+    if self.modeOption ~= nil and self.modeTexts == nil then
+        self.modeTexts = {}
+        for _, m in ipairs(FieldQueueMapFrame.MODES) do
+            table.insert(self.modeTexts, i18n(m.key, m.fallback))
+        end
+        self.modeOption:setTexts(self.modeTexts)
+        self.modeOption:setState(1)
+    end
+    local mode = self:currentMode()
+
+    -- Field destination: the resolved candidates first, then every other marker, so a field whose
+    -- automatic match is wrong -- or which has none at all -- can still be given one by hand.
+    local targetNames, seen = {}, {}
+    if field ~= nil then
+        local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
+        if markers ~= nil then
+            for _, mk in ipairs(markers) do
+                if not seen[mk.name] then
+                    seen[mk.name] = true
+                    local how = TIER_TEXT[mk.tier] or "?"
+                    if mk.dist ~= nil and mk.dist < math.huge and mk.tier ~= FieldQueueFields.TIER_ON then
+                        how = string.format("%s %.0fm", how, mk.dist)
+                    end
+                    table.insert(targetNames, { name = mk.name,
+                        label = string.format("%s  [%s]", mk.name, how) })
+                end
+            end
+        end
+    end
+    for _, name in ipairs(self:allMarkerNames()) do
+        if not seen[name] then table.insert(targetNames, { name = name, label = name }) end
+    end
+    self.targetChoices = targetNames
+    self:applyChoices(self.targetOption, targetNames, self.chosenTarget)
+
+    -- Second marker: role and visibility follow the mode.
+    local needsSecond = mode.second ~= nil
+    if self.rowSecond ~= nil then self.rowSecond:setVisible(needsSecond) end
+    if needsSecond then
+        local all = {}
+        for _, name in ipairs(self:allMarkerNames()) do
+            table.insert(all, { name = name, label = name })
+        end
+        self.secondChoices = all
+        self:applyChoices(self.secondOption, all, self.chosenSecond)
+        if self.lblSecond ~= nil then
+            self.lblSecond:setText(i18n(mode.second.key, mode.second.fallback))
+        end
+    end
+
+    local needsFill = mode.needsFillType == true
+    if self.rowFill ~= nil then self.rowFill:setVisible(needsFill) end
+    if needsFill then
+        local types = self:availableFillTypes(vehicle)
+        local choices = {}
+        for _, t in ipairs(types) do
+            table.insert(choices, { name = t.name, label = t.title })
+        end
+        self.fillChoices = choices
+        self:applyChoices(self.fillOption, choices, self.chosenFill)
+    end
+
+    -- Course: the stored variants, plus generating a new one at the vehicle's current width. The
+    -- variant list is what makes the pickup-header case reachable -- a forage harvester can pick
+    -- the swather's wider course instead of one generated for its own narrow pickup.
+    local courseChoices = {}
+    if field ~= nil then
+        for _, e in ipairs(FieldQueueCourses:getVariants(field.key)) do
+            table.insert(courseChoices, {
+                name = e.workWidth,
+                label = string.format("%.1f m  (%s)", e.workWidth, e.vehicleName),
+            })
+        end
+    end
+    local width = FieldQueueCourses.getWorkWidth(vehicle)
+    table.insert(courseChoices, {
+        name = nil,
+        label = width ~= nil and string.format("generate at %.1f m", width) or "generate",
+    })
+    self.courseChoices = courseChoices
+    self:applyChoices(self.courseOption, courseChoices, self.chosenCourseWidth)
+
+    if self.lblMode ~= nil then self.lblMode:setText(i18n("fq_mapLblMode", "Mode")) end
+    if self.lblTarget ~= nil then self.lblTarget:setText(i18n("fq_mapLblTarget", "Field destination")) end
+    if self.lblFill ~= nil then self.lblFill:setText(i18n("fq_mapLblFill", "Fill type")) end
+    if self.lblCourse ~= nil then self.lblCourse:setText(i18n("fq_mapLblCourse", "Course")) end
+end
+
+-- Push labels into a selector, keeping the previously chosen value selected if it still exists.
+function FieldQueueMapFrame:applyChoices(option, choices, previous)
+    if option == nil then return end
+    local labels, state = {}, 1
+    for i, c in ipairs(choices) do
+        table.insert(labels, c.label)
+        if previous ~= nil and c.name == previous then state = i end
+    end
+    if #labels == 0 then labels = { "-" } end
+    option:setTexts(labels)
+    option:setState(math.min(state, #labels))
+end
+
+function FieldQueueMapFrame:readSettings()
+    local function pick(option, choices)
+        if option == nil or choices == nil or #choices == 0 then return nil end
+        local c = choices[option:getState()]
+        return c ~= nil and c.name or nil
+    end
+    self.chosenTarget      = pick(self.targetOption, self.targetChoices)
+    self.chosenSecond      = pick(self.secondOption, self.secondChoices)
+    self.chosenFill        = pick(self.fillOption,   self.fillChoices)
+    self.chosenCourseWidth = pick(self.courseOption, self.courseChoices)
+end
+
+function FieldQueueMapFrame:onSettingChanged()
+    self:readSettings()
+    -- The mode row changes which other rows exist, so a change anywhere rebuilds them all.
+    self:refreshSettings()
+end
+
 function FieldQueueMapFrame:refreshPanel()
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field   = self.selectedField
@@ -536,9 +797,6 @@ function FieldQueueMapFrame:refreshPanel()
         set(self.valVehicle, "-")
     end
 
-    self.markerRows = {}
-    self.courseRows = {}
-
     if field == nil then
         set(self.valField, "-")
         set(self.hint, g_i18n:hasText("fq_mapHintPick") and g_i18n:getText("fq_mapHintPick")
@@ -552,29 +810,6 @@ function FieldQueueMapFrame:refreshPanel()
             field.areaHa or 0,
             field.isOwned and "" or "   (not owned)"))
 
-        local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
-        if markers ~= nil then
-            for _, mk in ipairs(markers) do
-                -- Show HOW the marker was matched, not just its name: a "near 40 m" match deserves
-                -- a second look, and hiding that is how a wrong destination gets driven unattended.
-                local how = TIER_TEXT[mk.tier] or "?"
-                if mk.dist ~= nil and mk.dist < math.huge and mk.tier ~= FieldQueueFields.TIER_ON then
-                    how = string.format("%s %.0f m", how, mk.dist)
-                end
-                table.insert(self.markerRows, string.format("%s   [%s]", mk.name, how))
-            end
-        end
-        if #self.markerRows == 0 then
-            table.insert(self.markerRows, "none found - pick one manually")
-        end
-
-        for _, e in ipairs(FieldQueueCourses:getVariants(field.key)) do
-            table.insert(self.courseRows,
-                string.format("%.1f m   %d wp   %s", e.workWidth, e.waypoints, e.vehicleName))
-        end
-        if #self.courseRows == 0 then
-            table.insert(self.courseRows, "none stored - will be generated")
-        end
 
         -- Deliberately blank once a field is selected. The anchor coordinates that used to live
         -- here were debug output; fqFields still prints them for when they are actually wanted.
@@ -584,19 +819,29 @@ function FieldQueueMapFrame:refreshPanel()
     -- The queue is independent of which field happens to be selected, so it is rebuilt every time
     -- rather than only inside the "a field is selected" branch.
     self.queueRows = {}
-    for i, key in ipairs(self.queue) do
-        local f = FieldQueueFields:getField(key, vehicle)
-        local name = f ~= nil and f.name or key
+    for i, job in ipairs(self.queue) do
+        local f = FieldQueueFields:getField(job.fieldKey, vehicle)
+        local name = f ~= nil and f.name or job.fieldKey
         local area = f ~= nil and string.format("  %.1f ha", f.areaHa or 0) or ""
-        table.insert(self.queueRows, string.format("%d.  %s%s", i, tostring(name), area))
+        -- The mode is shown per row because a queue may legitimately mix them, and "field 15"
+        -- twice with different modes is otherwise indistinguishable.
+        local modeLabel = ""
+        for _, m in ipairs(FieldQueueMapFrame.MODES) do
+            if m.adMode == (job.adMode or 1) then
+                modeLabel = "  " .. i18n(m.key, m.fallback)
+            end
+        end
+        table.insert(self.queueRows,
+            string.format("%d.  %s%s%s", i, tostring(name), area, modeLabel))
     end
     if #self.queueRows == 0 then
         table.insert(self.queueRows, "empty - select a field and press Add")
     end
 
-    if self.markerList ~= nil then self.markerList:reloadData() end
-    if self.courseList ~= nil then self.courseList:reloadData() end
-    if self.queueList  ~= nil then self.queueList:reloadData() end
+    if self.queueList ~= nil then self.queueList:reloadData() end
+
+    -- The selectors are per-field, so they rebuild with the panel.
+    self:refreshSettings()
 
     -- setStatus writes the hint directly, so restore it after a refresh clears it.
     if self.status ~= nil and self.status ~= "" and self.hint ~= nil then

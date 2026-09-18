@@ -92,5 +92,13 @@
         <text name="fq_mapBtnRemove" text="Remove"/>
         <text name="fq_mapBtnStart" text="Start queue"/>
         <text name="fq_mapBtnStop" text="Stop queue"/>
+        <text name="fq_mapLblMode" text="Mode"/>
+        <text name="fq_mapLblTarget" text="Field destination"/>
+        <text name="fq_mapLblFill" text="Fill type"/>
+        <text name="fq_mapLblCourse" text="Course"/>
+        <text name="fq_mapRoleUnload" text="Unload at"/>
+        <text name="fq_mapRoleFillup" text="Refill at"/>
+        <text name="fq_mapRoleDump" text="Dump at"/>
+        <text name="fq_mapRoleSource" text="Load at"/>
     </texts>
 </l10n>

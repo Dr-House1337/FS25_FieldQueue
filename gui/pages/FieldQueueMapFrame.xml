@@ -40,39 +40,43 @@
             <Text profile="fq_mapLabel" position="0px -76px"  text="" id="lblField" />
             <Text profile="fq_mapValue" position="0px -98px" text="" id="valField" />
 
-            <Text profile="fq_mapLabel" position="0px -136px" text="" id="lblMarkers" />
-            <GuiElement profile="fq_mapListBox" position="0px -158px">
-                <SmoothList id="markerList" profile="fq_mapList"
-                            startClipperElementName="markerListStart"
-                            endClipperElementName="markerListEnd">
-                    <ListItem profile="fq_mapListItem">
-                        <Bitmap profile="fq_mapRowBg" name="alternating" />
-                        <Text profile="fq_mapListItemText" name="listItemText" />
-                    </ListItem>
-                </SmoothList>
-                <Bitmap profile="fs25_secondaryMenuStartClipper" name="markerListStart" />
-                <Bitmap profile="fs25_secondaryMenuStopClipper"  name="markerListEnd" />
-                <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
-                    <Slider profile="fs25_listSlider" dataElementId="markerList" />
-                </ThreePartBitmap>
-            </GuiElement>
+            <!-- Job settings for the selected field. Native settings rows (a MultiTextOption with
+                 a title beside it), the same widget AutoDrive and the base game use, so cycling
+                 with left/right works exactly as players already expect.
 
-            <Text profile="fq_mapLabel" position="0px -286px" text="" id="lblCourses" />
-            <GuiElement profile="fq_mapListBox" position="0px -308px">
-                <SmoothList id="courseList" profile="fq_mapList"
-                            startClipperElementName="courseListStart"
-                            endClipperElementName="courseListEnd">
-                    <ListItem profile="fq_mapListItem">
-                        <Bitmap profile="fq_mapRowBg" name="alternating" />
-                        <Text profile="fq_mapListItemText" name="listItemText" />
-                    </ListItem>
-                </SmoothList>
-                <Bitmap profile="fs25_secondaryMenuStartClipper" name="courseListStart" />
-                <Bitmap profile="fs25_secondaryMenuStopClipper"  name="courseListEnd" />
-                <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
-                    <Slider profile="fs25_listSlider" dataElementId="courseList" />
-                </ThreePartBitmap>
-            </GuiElement>
+                 This is what lets the map menu eventually replace the old PDA frame: every job
+                 mode needs its own extra markers, and the second-marker row relabels itself per
+                 mode (unload / fillup / dump / source) rather than each mode getting its own
+                 panel. -->
+            <Bitmap profile="fq_settingRow" position="0px -132px">
+                <MultiTextOption profile="fs25_settingsMultiTextOption" id="modeOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblMode" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -172px">
+                <MultiTextOption profile="fs25_settingsMultiTextOption" id="targetOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblTarget" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -212px" id="rowSecond">
+                <MultiTextOption profile="fs25_settingsMultiTextOption" id="secondOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblSecond" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -252px" id="rowFill">
+                <MultiTextOption profile="fs25_settingsMultiTextOption" id="fillOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblFill" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -292px">
+                <MultiTextOption profile="fs25_settingsMultiTextOption" id="courseOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblCourse" text="" />
+            </Bitmap>
 
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
 
@@ -155,6 +159,12 @@
 
         <!-- Lists. Four rows tall: a field has one to three entrances in practice, and a box sized
              for more just leaves a hole in the panel. Anything beyond four scrolls. -->
+        <!-- Settings row: title on the left, selector on the right, as the base game lays them
+             out. Anchored top-left so it sits where its y offset says, like every other row here. -->
+        <Profile name="fq_settingRow" extends="fs25_multiTextOptionContainer" with="anchorTopLeft">
+            <size value="420px 36px" />
+        </Profile>
+
         <Profile name="fq_mapListBox" extends="emptyPanel" with="anchorTopLeft">
             <size value="420px 104px" />
         </Profile>
