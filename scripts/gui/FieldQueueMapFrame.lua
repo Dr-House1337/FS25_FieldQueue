@@ -289,9 +289,12 @@ function FieldQueueMapFrame:refreshPanel()
         set(self.hint, g_i18n:hasText("fq_mapHintPick") and g_i18n:getText("fq_mapHintPick")
             or "Click a field on the map to select it.")
     else
-        set(self.valField, string.format("%s %s%s",
+        -- Size matters more than any of the debug numbers that used to sit at the bottom of this
+        -- panel: it is what tells you whether queueing this field costs five minutes or an hour.
+        set(self.valField, string.format("%s %s   %.1f ha%s",
             field.kind == "custom" and "Custom" or "Field",
             tostring(field.name),
+            field.areaHa or 0,
             field.isOwned and "" or "   (not owned)"))
 
         local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
@@ -318,7 +321,9 @@ function FieldQueueMapFrame:refreshPanel()
             table.insert(self.courseRows, "none stored - will be generated")
         end
 
-        set(self.hint, string.format("Anchor  x %.0f  z %.0f", field.dx, field.dz))
+        -- Deliberately blank once a field is selected. The anchor coordinates that used to live
+        -- here were debug output; fqFields still prints them for when they are actually wanted.
+        set(self.hint, "")
     end
 
     if self.markerList ~= nil then self.markerList:reloadData() end

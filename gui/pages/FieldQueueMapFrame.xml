@@ -34,15 +34,14 @@
     <ThreePartBitmap profile="fq_mapPanelBg" id="infoPanel">
         <GuiElement profile="fq_mapPanelInner">
 
-            <Text profile="fs25_secondaryMenuTitle" id="panelTitle" text="" />
+            <Text profile="fq_mapTitle" id="panelTitle" position="0px -24px" text="" />
+            <ThreePartBitmap profile="fq_mapSeparator" position="0px -58px" />
 
             <Text profile="fq_mapLabel" position="0px -76px"  text="" id="lblField" />
-            <Text profile="fq_mapValue" position="0px -100px" text="" id="valField" />
+            <Text profile="fq_mapValue" position="0px -98px" text="" id="valField" />
 
-            <ThreePartBitmap profile="fq_mapSeparator" position="0px -134px" />
-
-            <Text profile="fq_mapLabel" position="0px -152px" text="" id="lblMarkers" />
-            <GuiElement profile="fq_mapListBox" position="0px -178px">
+            <Text profile="fq_mapLabel" position="0px -136px" text="" id="lblMarkers" />
+            <GuiElement profile="fq_mapListBox" position="0px -158px">
                 <SmoothList id="markerList" profile="fq_mapList"
                             startClipperElementName="markerListStart"
                             endClipperElementName="markerListEnd">
@@ -58,8 +57,8 @@
                 </ThreePartBitmap>
             </GuiElement>
 
-            <Text profile="fq_mapLabel" position="0px -364px" text="" id="lblCourses" />
-            <GuiElement profile="fq_mapListBox" position="0px -390px">
+            <Text profile="fq_mapLabel" position="0px -286px" text="" id="lblCourses" />
+            <GuiElement profile="fq_mapListBox" position="0px -308px">
                 <SmoothList id="courseList" profile="fq_mapList"
                             startClipperElementName="courseListStart"
                             endClipperElementName="courseListEnd">
@@ -75,14 +74,14 @@
                 </ThreePartBitmap>
             </GuiElement>
 
-            <ThreePartBitmap profile="fq_mapSeparator" position="0px -580px" />
+            <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
 
             <!-- Which vehicle the page is acting for. A standalone menu can be opened on foot, so
                  this is shown rather than assumed. -->
-            <Text profile="fq_mapLabel" position="0px -598px" text="" id="lblVehicle" />
-            <Text profile="fq_mapValue" position="0px -622px" text="" id="valVehicle" />
+            <Text profile="fq_mapLabel" position="0px -454px" text="" id="lblVehicle" />
+            <Text profile="fq_mapValue" position="0px -476px" text="" id="valVehicle" />
 
-            <Text profile="fq_mapHint"  position="0px -660px" text="" id="hint" />
+            <Text profile="fq_mapHint"  position="0px -514px" text="" id="hint" />
         </GuiElement>
     </ThreePartBitmap>
 
@@ -100,6 +99,16 @@
         <Profile name="fq_mapSeparator" extends="fs25_lineSeparatorTopHighlighted"
                  with="anchorTopLeft">
             <width value="420px" />
+        </Profile>
+
+        <!-- Left aligned, not fs25_secondaryMenuTitle: that profile centres itself (pivot 0.5 1,
+             width 100%), which left the heading floating out of line with every label under it. -->
+        <Profile name="fq_mapTitle" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="420px 30px" />
+            <textSize value="20px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainHighlight" />
         </Profile>
 
         <!-- Row text. anchorTopLeft so every y offset counts down from the panel top. -->
@@ -121,26 +130,32 @@
             <textColor value="$preset_colorWhite_50" />
         </Profile>
 
-        <!-- Lists -->
+        <!-- Lists. Four rows tall: a field has one to three entrances in practice, and a box sized
+             for more just leaves a hole in the panel. Anything beyond four scrolls. -->
         <Profile name="fq_mapListBox" extends="emptyPanel" with="anchorTopLeft">
-            <size value="420px 176px" />
+            <size value="420px 104px" />
         </Profile>
         <Profile name="fq_mapList" extends="emptyPanel"
                  with="anchorStretchingYStretchingX" />
         <Profile name="fq_mapListItem" extends="emptyPanel" with="anchorTopStretchingX">
             <height value="26px" />
         </Profile>
+        <!-- Selected is styled the SAME as normal on purpose. A SmoothList selects its first row
+             automatically, and with the highlight colour that turned every row into a bright green
+             bar. Nothing here is chosen by clicking it - the panel reports, it does not offer a
+             choice - so a selection highlight is noise that reads as a button. -->
         <Profile name="fq_mapRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
-            <imageColor value="$preset_fs25_colorGrey" />
-            <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
-            <alternateBackgroundColor value="$preset_fs25_colorGreyDark_50" />
+            <imageColor value="$preset_colorMainUI_20" />
+            <imageSelectedColor value="$preset_colorMainUI_20" />
+            <imageHighlightedColor value="$preset_colorMainUI_30" />
+            <alternateBackgroundColor value="$preset_colorMainUI_10" />
         </Profile>
         <Profile name="fq_mapListItemText" extends="fs25_textDefault" with="anchorStretchingYLeft">
             <size value="420px 26px" />
             <textSize value="14px" />
-            <textOffset value="8px 0px" />
+            <textOffset value="10px 0px" />
             <textColor value="$preset_fs25_colorMainLight" />
-            <textSelectedColor value="$preset_fs25_colorMainDark" />
+            <textSelectedColor value="$preset_fs25_colorMainLight" />
         </Profile>
     </GUIProfiles>
 </GUI>

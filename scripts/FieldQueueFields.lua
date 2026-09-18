@@ -162,6 +162,19 @@ local function polygonBounds(poly)
     return { minX = minX, minZ = minZ, maxX = maxX, maxZ = maxZ }
 end
 
+-- Shoelace area in hectares. Shown in the UI because "field 15" alone says nothing about whether a
+-- job is five minutes or an hour, and the polygon is already in hand.
+local function polygonAreaHa(poly)
+    local n = #poly
+    if n < 3 then return 0 end
+    local sum, j = 0, n
+    for i = 1, n do
+        sum = sum + (poly[j].x * poly[i].z - poly[i].x * poly[j].z)
+        j = i
+    end
+    return math.abs(sum) * 0.5 / 10000
+end
+
 local function polygonCenter(poly)
     local sx, sz, n = 0, 0, #poly
     if n == 0 then return 0, 0 end
@@ -257,6 +270,7 @@ local function makeDescriptor(kind, id, name, poly, anchorX, anchorZ)
         name    = name,
         cx      = cx,
         cz      = cz,
+        areaHa  = polygonAreaHa(poly),
         -- Where to start field detection / course generation. Deliberately separate from cx/cz,
         -- which is only a display and distance reference and may lie off the field.
         dx      = dx,
