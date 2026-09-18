@@ -368,16 +368,34 @@ function FieldQueueCourses:save(vehicle)
     return true
 end
 
+-- Failures here are reported with a plain print, NOT vlog. A store that exists on disk but does not
+-- come back leaves an empty library that looks exactly like "nothing was ever generated", and the
+-- player would silently regenerate everything. Same reasoning as the AutoDrive bridge warning.
+local function warnLoadFailed(reason)
+    print("[FieldQueue] WARNING: the course library could not be read (" .. reason .. "). " ..
+        "Stored courses are unavailable this session; the file itself has not been touched.")
+end
+
 function FieldQueueCourses:load(vehicle)
     local path = getStorePath()
+    -- No store yet is the normal state for a new savegame, so it stays quiet.
     if path == nil or not fileExists(path) then return false end
     local schema = getSchema(vehicle)
-    if schema == nil then return false end
+    if schema == nil then
+        warnLoadFailed("Courseplay bridge unavailable")
+        return false
+    end
     local env = FieldQueueFields.getCpEnv(vehicle)
-    if env == nil or env.Course == nil or env.Course.createFromXml == nil then return false end
+    if env == nil or env.Course == nil or env.Course.createFromXml == nil then
+        warnLoadFailed("Courseplay Course class not reachable")
+        return false
+    end
 
     local xmlFile = XMLFile.loadIfExists("fqCourses", path, schema)
-    if xmlFile == nil then return false end
+    if xmlFile == nil then
+        warnLoadFailed("XML could not be opened -- " .. path)
+        return false
+    end
 
     local loaded = 0
     local i = 0
