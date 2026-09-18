@@ -44,6 +44,32 @@ FieldQueueFields.fieldByMarker  = nil   -- marker name -> field key
 -- METHODS registered by CP's specializations are ordinary CP functions, so getfenv on one hands
 -- back CP's environment table. Fragile by nature (it depends on CP internals keeping their
 -- names), hence the validation and the one-shot warning rather than silent degradation.
+-- Both bridges need SOME vehicle carrying the other mod's methods -- not specifically the one the
+-- player happens to be sitting in. Tying them to the entered vehicle made `fqFields` on foot
+-- report "vehicle: none": no custom fields in the catalogue and every marker unresolved. That is
+-- not an edge case, it is the normal state for a standalone menu opened from the map, so the
+-- bridges look for any suitable vehicle and only prefer the entered one.
+local function findBridgeVehicle(isSuitable)
+    local entered = FieldQueue.getEnteredVehicle ~= nil and FieldQueue:getEnteredVehicle() or nil
+    if isSuitable(entered) then return entered end
+    -- AD's own guarded accessor shape: vehicleSystem is absent very early in loading.
+    local list = (g_currentMission ~= nil and g_currentMission.vehicleSystem ~= nil
+                  and g_currentMission.vehicleSystem.vehicles) or nil
+    if type(list) ~= "table" then return nil end
+    for _, cand in pairs(list) do
+        if isSuitable(cand) then return cand end
+    end
+    return nil
+end
+
+local function hasCpMethods(v)
+    return v ~= nil and v.cpDetectFieldBoundary ~= nil
+end
+
+local function hasAdMethods(v)
+    return v ~= nil and v.ad ~= nil and v.ad.taskModule ~= nil
+end
+
 local cpEnvCache = nil
 local warnedCpEnvBroken = false
 local function warnCpEnvBroken(reason)
@@ -56,8 +82,11 @@ end
 
 function FieldQueueFields.getCpEnv(vehicle)
     if cpEnvCache ~= nil then return cpEnvCache end
-    if vehicle == nil or vehicle.cpDetectFieldBoundary == nil then
-        return nil   -- no CP-capable vehicle yet; a normal transient state, not a bridge failure
+    if not hasCpMethods(vehicle) then
+        vehicle = findBridgeVehicle(hasCpMethods)
+    end
+    if vehicle == nil then
+        return nil   -- no CP-capable vehicle exists yet; transient, not a bridge failure
     end
     if getfenv == nil then
         warnCpEnvBroken("getfenv removed by the engine")
@@ -299,8 +328,11 @@ end
 -- name and group (that is all the old name-driven UI needed), so this reads the graph directly
 -- rather than extending that structure -- the two serve different callers and different lifetimes.
 local function readAdMarkerPositions(vehicle)
+    if not hasAdMethods(vehicle) then
+        vehicle = findBridgeVehicle(hasAdMethods)
+    end
     local getAdEnv = FieldQueue.getAdEnvForFields
-    local env = getAdEnv ~= nil and getAdEnv(vehicle) or nil
+    local env = (getAdEnv ~= nil and vehicle ~= nil) and getAdEnv(vehicle) or nil
     if env == nil or env.ADGraphManager == nil then return nil end
 
     local ok, markers = pcall(function() return env.ADGraphManager:getMapMarkers() end)
@@ -441,8 +473,15 @@ function FieldQueueFields:dumpCmd(filter)
         return
     end
 
-    print(string.format("[FieldQueue] %d fields (radius %.0f m, vehicle: %s)",
-        #order, self.NEAR_RADIUS, vehicle ~= nil and vehicle:getName() or "none"))
+    -- Report the vehicles the BRIDGES went through, not the one the player is sitting in: naming
+    -- the latter said "vehicle: none" on foot, which read as "nothing to bridge through" when the
+    -- real problem was that we never looked past the entered vehicle.
+    local cpVeh = findBridgeVehicle(hasCpMethods)
+    local adVeh = findBridgeVehicle(hasAdMethods)
+    print(string.format("[FieldQueue] %d fields (radius %.0f m)", #order, self.NEAR_RADIUS))
+    print(string.format("[FieldQueue]   CP bridge: %s   AD bridge: %s",
+        cpVeh ~= nil and cpVeh:getName() or "NONE (no custom fields listed)",
+        adVeh ~= nil and adVeh:getName() or "NONE (markers unresolved)"))
     if byField == nil then
         print("[FieldQueue]   (no live AutoDrive graph -- markers unresolved)")
     end
