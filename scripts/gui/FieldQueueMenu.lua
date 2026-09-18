@@ -65,8 +65,12 @@ function FieldQueueMenu:initializePages()
 end
 
 function FieldQueueMenu:setupMenuPages()
+    -- Placeholder tab icon. "gui.icon_map" does not exist and logged
+    -- "No slice with ID 'icon_map' found in texture config 'gui'" on every open; this slice is one
+    -- the base game really has. Replace with our own artwork when the menu grows a second page and
+    -- the tab strip starts to matter.
     local pages = {
-        { self.pageMap, function() return true end, "gui.icon_map" },
+        { self.pageMap, function() return true end, "gui.icon_options_help2" },
     }
     for i, def in ipairs(pages) do
         local page, predicate, sliceId = unpack(def)

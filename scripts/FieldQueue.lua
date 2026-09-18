@@ -1963,15 +1963,9 @@ function FieldQueueRegister:loadMap(name)
         end
     end
 
-    -- Opening the menu is a GLOBAL keybind, not a vehicle one: the map page is most useful when
-    -- planning on foot, which is exactly when vehicle action events do not fire.
-    if InputAction.FQ_MENU ~= nil and g_inputBinding ~= nil then
-        local _, eventId = g_inputBinding:registerActionEvent(InputAction.FQ_MENU, FieldQueue,
-            FieldQueue.onOpenMenuAction, false, true, false, true)
-        if eventId ~= nil then
-            g_inputBinding:setActionEventTextVisibility(eventId, false)
-        end
-    end
+    -- NOTE: the FQ_MENU keybind is NOT registered here. Registering it during loadMap binds it to
+    -- whatever input context happens to be active at that moment, and it then never fires during
+    -- normal play. It is hooked into PlayerInputComponent instead, at the bottom of this file.
 
     FieldQueue.vlog("[FieldQueue] Ready!")
 end
@@ -2018,6 +2012,31 @@ function FieldQueueRegister:deleteMap()
 end
 
 addModEventListener(FieldQueueRegister)
+
+-- Global keybind for the standalone menu.
+--
+-- It has to hang off PlayerInputComponent, not loadMap. An action event registered during loadMap
+-- lands in whatever input context is current at that moment and is gone by the time the player is
+-- walking around, which is why lAlt+Q did nothing. registerGlobalPlayerActionEvents is the hook
+-- the base game provides for exactly this, and it re-runs whenever the player's events are rebuilt
+-- (entering and leaving vehicles included). Courseplay binds its own menu the same way.
+if PlayerInputComponent ~= nil and PlayerInputComponent.registerGlobalPlayerActionEvents ~= nil then
+    local function addFieldQueueActionEvents(self, superFunc, ...)
+        superFunc(self, ...)
+        if InputAction.FQ_MENU == nil then return end
+        local _, eventId = g_inputBinding:registerActionEvent(InputAction.FQ_MENU, FieldQueue,
+            FieldQueue.onOpenMenuAction, false, true, false, true)
+        if eventId ~= nil then
+            -- Keep it off the on-screen help bar; it is a menu opener, not a context action.
+            g_inputBinding:setActionEventTextVisibility(eventId, false)
+        end
+    end
+    PlayerInputComponent.registerGlobalPlayerActionEvents = Utils.overwrittenFunction(
+        PlayerInputComponent.registerGlobalPlayerActionEvents, addFieldQueueActionEvents)
+else
+    print("[FieldQueue] WARNING: PlayerInputComponent hook unavailable; " ..
+        "the menu keybind will not work. Use the fqMap console command instead.")
+end
 
 addConsoleCommand("fqMenu",     "FieldQueue: open the menu",                        "openMenuCmd",   FieldQueue)
 addConsoleCommand("fqMap",      "FieldQueue: open the standalone map menu",         "openMapMenuCmd", FieldQueue)

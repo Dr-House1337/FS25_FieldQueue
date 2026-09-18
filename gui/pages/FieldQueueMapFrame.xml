@@ -24,7 +24,7 @@
     <GuiElement profile="fs25_menuContainer">
 
         <!-- Right-hand information panel. Anchored right so the map keeps the rest of the screen. -->
-        <GuiElement profile="fq_mapPanel">
+        <GuiElement profile="fq_mapPanel" id="infoPanel">
 
             <Bitmap profile="fq_mapPanelBg" />
 

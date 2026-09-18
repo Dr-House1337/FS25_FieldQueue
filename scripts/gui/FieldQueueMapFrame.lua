@@ -49,6 +49,31 @@ end
 function FieldQueueMapFrame:onFrameOpen()
     FieldQueueMapFrame:superClass().onFrameOpen(self)
 
+    -- The map element needs all of this before it will accept a click. Without setTerrainSize it
+    -- cannot convert a screen position into world coordinates at all, so onClickMap never fires --
+    -- which is exactly how this page first behaved: a map that drew correctly and ignored every
+    -- click. setDisabled/registerActionEvents are what actually arm the cursor.
+    if self.ingameMap ~= nil then
+        if g_currentMission ~= nil and g_currentMission.terrainSize ~= nil then
+            self.ingameMap:setTerrainSize(g_currentMission.terrainSize)
+        end
+        self.ingameMap:onOpen()
+        self.ingameMap:setDisabled(false)
+        self.ingameMap:registerActionEvents()
+
+        -- Keep the cursor out from under the info panel, otherwise a click meant for the panel
+        -- also lands on whatever field happens to be behind it.
+        self.ingameMap:clearCursorDeadzones()
+        if self.infoPanel ~= nil then
+            self.ingameMap:addCursorDeadzone(
+                self.infoPanel.absPosition[1], self.infoPanel.absPosition[2],
+                self.infoPanel.absSize[1], self.infoPanel.absSize[2])
+        end
+    end
+    if self.ingameMapBase ~= nil then
+        self.ingameMapBase:restoreDefaultFilter()
+    end
+
     -- Rebuild from live data every time the page opens: AD markers can be created, custom fields
     -- drawn and courses generated while the menu is closed, and a stale catalogue would silently
     -- present yesterday's world.
@@ -63,6 +88,17 @@ function FieldQueueMapFrame:onFrameOpen()
 end
 
 function FieldQueueMapFrame:onFrameClose()
+    -- Mirror of onFrameOpen. The action events in particular must go: leaving them registered
+    -- would keep the map's cursor bindings live outside this menu.
+    if self.ingameMap ~= nil then
+        self.ingameMap:removeActionEvents()
+        self.ingameMap:setDisabled(true)
+        self.ingameMap:clearCursorDeadzones()
+        self.ingameMap:onClose()
+    end
+    if self.ingameMapBase ~= nil then
+        self.ingameMapBase:restoreDefaultFilter()
+    end
     FieldQueueMapFrame:superClass().onFrameClose(self)
 end
 
