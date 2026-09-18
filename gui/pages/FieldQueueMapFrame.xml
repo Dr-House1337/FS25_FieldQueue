@@ -32,7 +32,7 @@
     <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false" />
 
     <ThreePartBitmap profile="fq_mapPanelBg" id="infoPanel">
-        <GuiElement profile="fq_mapPanelInner">
+        <GuiElement profile="fq_mapPanelInner" id="editorBox">
 
             <Text profile="fq_mapTitle" id="panelTitle" position="0px -24px" text="" />
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -58px" />
@@ -115,6 +115,38 @@
 
             <Text profile="fq_mapHint"  position="0px -778px" text="" id="hint" />
         </GuiElement>
+
+        <!-- Destination picker. Swaps in over the editor rather than floating above it: FS25 has
+             no overlay dropdown, and on a 420px panel a full-height searchable list beats a
+             cramped popup anyway. Hidden until a destination row is opened. -->
+        <GuiElement profile="fq_mapPanelInner" id="pickerBox" visible="false">
+            <Text profile="fq_mapTitle" id="pickerTitle" position="0px -24px" text="" />
+            <ThreePartBitmap profile="fq_mapSeparator" position="0px -58px" />
+
+            <TextInput profile="fq_pickSearch" id="pickSearch" position="0px -76px"
+                       onTextChanged="onPickSearchChanged"
+                       onEnterPressed="onPickSearchEnter"
+                       enterWhenClickOutside="false" maxCharacters="30" text="" />
+
+            <Text profile="fq_mapHint" position="0px -118px" text="" id="pickCount" />
+
+            <GuiElement profile="fq_pickListBox" position="0px -142px">
+                <SmoothList id="pickList" profile="fq_mapList"
+                            onClick="onClickPickList" onDoubleClick="onDoubleClickPickList"
+                            startClipperElementName="pickListStart"
+                            endClipperElementName="pickListEnd">
+                    <ListItem profile="fq_mapListItem">
+                        <Bitmap profile="fq_mapQueueRowBg" name="alternating" />
+                        <Text profile="fq_mapListItemText" name="listItemText" />
+                    </ListItem>
+                </SmoothList>
+                <Bitmap profile="fs25_secondaryMenuStartClipper" name="pickListStart" />
+                <Bitmap profile="fs25_secondaryMenuStopClipper"  name="pickListEnd" />
+                <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
+                    <Slider profile="fs25_listSlider" dataElementId="pickList" />
+                </ThreePartBitmap>
+            </GuiElement>
+        </GuiElement>
     </ThreePartBitmap>
 
     <GUIProfiles>
@@ -187,6 +219,16 @@
         <Profile name="fq_mapListBox" extends="emptyPanel" with="anchorTopLeft">
             <size value="420px 104px" />
         </Profile>
+        <Profile name="fq_pickSearch" extends="fs25_dialogTextInput" with="anchorTopLeft">
+            <size value="420px 34px" />
+            <textSize value="15px" />
+        </Profile>
+        <!-- Tall on purpose: the whole point of the picker is seeing many destinations at once
+             instead of cycling them one at a time. -->
+        <Profile name="fq_pickListBox" extends="emptyPanel" with="anchorTopLeft">
+            <size value="420px 620px" />
+        </Profile>
+
         <Profile name="fq_mapQueueBox" extends="emptyPanel" with="anchorTopLeft">
             <size value="420px 208px" />
         </Profile>

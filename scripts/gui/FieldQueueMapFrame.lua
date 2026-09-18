@@ -21,6 +21,11 @@ FieldQueueMapFrame.NAME = "FieldQueueMapFrame"
 -- fell back to whatever was already stored at the vehicle's width.
 FieldQueueMapFrame.GENERATE = "__generate__"
 
+-- Last destination chosen per job mode, for the session. An unload point is a silo you use every
+-- time, so remembering it makes the common case need no choice at all. Held on the class, not the
+-- instance, so it survives the frame being rebuilt.
+FieldQueueMapFrame.lastSecondByMode = {}
+
 -- The job modes FieldQueue runs, and what each one needs beyond a field and a course.
 --
 -- adMode is AutoDrive's mode number and is what the queue runner switches on, so these values are
@@ -100,7 +105,13 @@ function FieldQueueMapFrame:setupMenuButtons()
         inputAction = InputAction.MENU_BACK,
         text = txt("button_back", "Back"),
         callback = function()
-            if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
+            -- Back closes the picker first, then the menu: an Esc that skipped straight out of the
+            -- menu from inside a search list would lose the job being configured.
+            if self.pickerOpen then
+                self:setPickerVisible(false)
+            elseif self.fqMenu ~= nil then
+                self.fqMenu:exitMenu()
+            end
         end,
     }
     self.btnAdd = {
@@ -123,15 +134,20 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnStop", "Stop queue"),
         callback = function() self:onClickStopQueue() end,
     }
-    self.btnPick = {
+    self.btnPickTarget = {
         inputAction = InputAction.MENU_EXTRA_2,
-        text = txt("fq_mapBtnPick", "Pick on map"),
-        callback = function() self:onClickPick() end,
+        text = txt("fq_mapBtnPickTarget", "Choose destination"),
+        callback = function() self:openPicker("target") end,
     }
-    self.btnPickCancel = {
+    self.btnPickSecond = {
         inputAction = InputAction.MENU_CANCEL,
-        text = txt("fq_mapBtnPickCancel", "Cancel picking"),
-        callback = function() self:cancelPicking() end,
+        text = txt("fq_mapBtnPickSecond", "2nd destination"),
+        callback = function()
+            local mode = self:currentMode()
+            if mode.second == nil then return end
+            self.pickerLabel = i18n(mode.second.key, mode.second.fallback)
+            self:openPicker("second")
+        end,
     }
 end
 
@@ -168,16 +184,17 @@ function FieldQueueMapFrame:getMenuButtonInfo()
         table.insert(buttons, self.btnStop)
         return buttons
     end
-    -- While picking, the footer shows only the way out of it. Leaving Add and Start sitting there
-    -- invites pressing one mid-pick and wondering why the map click did something else.
-    if self.picking ~= nil then
-        table.insert(buttons, self.btnPickCancel)
-        table.insert(buttons, self.btnPick)
-        return buttons
+    -- While the picker is open only its own Back applies: Add or Start pressed over a search list
+    -- would act on the editor hidden behind it.
+    if self.pickerOpen then
+        return { self.btnBack }
     end
     if self.selectedField ~= nil then
         table.insert(buttons, self.btnAdd)
-        table.insert(buttons, self.btnPick)
+        table.insert(buttons, self.btnPickTarget)
+        if self:currentMode().second ~= nil then
+            table.insert(buttons, self.btnPickSecond)
+        end
     end
     if #self.queue > 0 then
         table.insert(buttons, self.btnRemove)
@@ -192,11 +209,13 @@ end
 
 function FieldQueueMapFrame:getNumberOfItemsInSection(list, section)
     if list == self.queueList then return #self.queueRows end
+    if list == self.pickList then return #(self.pickerRows or {}) end
     return 0
 end
 
 function FieldQueueMapFrame:populateCellForItemInSection(list, section, index, cell)
-    local text = self.queueRows[index]
+    local text = (list == self.pickList) and (self.pickerRows or {})[index]
+        or self.queueRows[index]
     if text ~= nil and cell.attributes ~= nil and cell.attributes.listItemText ~= nil then
         cell.attributes.listItemText:setText(text)
     end
@@ -284,6 +303,9 @@ function FieldQueueMapFrame:onFrameClose()
     if self.ingameMapBase ~= nil then
         self.ingameMapBase:restoreDefaultFilter()
     end
+    -- Our pins belong to this page; leaving them on the map would show them on every other menu.
+    self:clearMapHotspots()
+    self:setPickerVisible(false)
     FieldQueueMapFrame:superClass().onFrameClose(self)
 end
 
@@ -304,9 +326,6 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:onClickMap(element, worldX, worldZ)
-    -- While a destination row is armed the click means "that one", not "select this field".
-    if self:applyPick(worldX, worldZ) then return true end
-
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(worldX, worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f -> %s",
@@ -325,9 +344,6 @@ end
 -- ground is onClickMap's business.
 function FieldQueueMapFrame:onClickHotspot(element, hotspot)
     if hotspot == nil or hotspot.worldX == nil or hotspot.worldZ == nil then return false end
-    -- Clicking an icon while picking is the most natural way to choose a destination, so it feeds
-    -- the same path as a click on open map.
-    if self:applyPick(hotspot.worldX, hotspot.worldZ) then return true end
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(hotspot.worldX, hotspot.worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] hotspot click: x=%.1f z=%.1f -> %s",
@@ -337,15 +353,113 @@ function FieldQueueMapFrame:onClickHotspot(element, hotspot)
     return true
 end
 
+--------------------------------------------------------
+-- Drawing on the map
+--------------------------------------------------------
+
+-- World position to screen. The map element exposes no helper, so this is the same arithmetic
+-- Courseplay uses against the map's own offsets and size.
+local function worldToScreen(map, worldX, worldZ)
+    if map == nil or map.fullScreenLayout == nil then return nil, nil end
+    local objectX = (worldX + map.worldCenterOffsetX) / map.worldSizeX * 0.5 + 0.25
+    local objectZ = (worldZ + map.worldCenterOffsetZ) / map.worldSizeZ * 0.5 + 0.25
+    return map.fullScreenLayout:getMapObjectPosition(objectX, objectZ, 0, 0, 0, true)
+end
+
+-- One rotated single-pixel image per edge. graph_pixel.dds ships with the base game, so this needs
+-- no artwork of our own; it is how Courseplay draws courses and field borders.
+function FieldQueueMapFrame:drawPolygon(map, poly, r, g, b, a, thickness)
+    if self.lineOverlay == nil or poly == nil or #poly < 2 then return end
+    local mapRot = (map.layout ~= nil and map.layout.getMapRotation ~= nil)
+        and map.layout:getMapRotation() or 0
+    setOverlayColor(self.lineOverlay, r, g, b, a)
+    local n = #poly
+    local j = n
+    for i = 1, n do
+        local sx, sy = worldToScreen(map, poly[j].x, poly[j].z)
+        local ex, ey = worldToScreen(map, poly[i].x, poly[i].z)
+        if sx ~= nil and ex ~= nil and sy ~= nil and ey ~= nil then
+            local dx = ex - sx
+            local dy = (ey - sy) / g_screenAspectRatio
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len > 0 then
+                local rot = MathUtil.getYRotationFromDirection(poly[i].x - poly[j].x,
+                    poly[i].z - poly[j].z) - math.pi * 0.5 + mapRot
+                setOverlayRotation(self.lineOverlay, rot, 0, thickness * 0.5)
+                renderOverlay(self.lineOverlay, sx, sy, len, thickness)
+            end
+        end
+        j = i
+    end
+    setOverlayRotation(self.lineOverlay, 0, 0, 0)
+end
+
 function FieldQueueMapFrame:onDrawPostIngameMap(element, ingameMap)
-    -- Selection is currently shown in the panel only. Drawing the field outline on the map goes
-    -- here once this shell is confirmed working -- deliberately not bundled in, so that a failure
-    -- to open the menu cannot be confused with a failure to draw on it.
+    if self.lineOverlay == nil then
+        local ok, id = pcall(function()
+            return createImageOverlay("dataS/menu/base/graph_pixel.dds")
+        end)
+        self.lineOverlay = ok and id or nil
+        if self.lineOverlay == nil then return end
+    end
+
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    local thin  = 2 / g_screenHeight
+    local thick = 4 / g_screenHeight
+
+    -- Queued fields first and thinner, so the selected outline reads on top when a field is both.
+    for _, job in ipairs(self.queue or {}) do
+        local f = FieldQueueFields:getField(job.fieldKey, vehicle)
+        if f ~= nil then
+            self:drawPolygon(ingameMap, f.polygon, 0.15, 0.68, 0.84, 0.85, thin)
+        end
+    end
+    if self.selectedField ~= nil then
+        self:drawPolygon(ingameMap, self.selectedField.polygon, 0.45, 0.85, 0.20, 1.0, thick)
+    end
+end
+
+-- Pins for the destinations currently chosen, so a pick can be confirmed by looking at the map
+-- rather than by trusting a name. AITargetHotspot is the base game's own "this is the target"
+-- marker, used the same way Courseplay uses it.
+function FieldQueueMapFrame:updateMapHotspots()
+    self:clearMapHotspots()
+    if g_currentMission == nil or g_currentMission.addMapHotspot == nil then return end
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    local positions = FieldQueueFields:getMarkerPositions(vehicle)
+    self.mapHotspots = {}
+
+    local function pin(name)
+        if name == nil then return end
+        for _, m in ipairs(positions) do
+            if m.name == name then
+                local ok, hs = pcall(function() return AITargetHotspot.new() end)
+                if ok and hs ~= nil then
+                    hs:setWorldPosition(m.x, m.z)
+                    g_currentMission:addMapHotspot(hs)
+                    table.insert(self.mapHotspots, hs)
+                end
+                return
+            end
+        end
+    end
+
+    pin(self.chosenTarget)
+    pin(self.chosenSecond)
+end
+
+function FieldQueueMapFrame:clearMapHotspots()
+    if self.mapHotspots == nil then return end
+    for _, hs in ipairs(self.mapHotspots) do
+        pcall(function() g_currentMission:removeMapHotspot(hs) end)
+    end
+    self.mapHotspots = nil
 end
 
 function FieldQueueMapFrame:selectField(field)
     self.selectedField = field
     self:refreshPanel()
+    self:updateMapHotspots()
     -- The footer offers Add only when something is selected, so it has to be rebuilt here.
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
 end
@@ -678,78 +792,99 @@ function FieldQueueMapFrame:allMarkerNames(vehicle, nearX, nearZ)
 end
 
 --------------------------------------------------------
--- Picking a destination on the map
+-- Destination picker (searchable list)
 --------------------------------------------------------
 
--- Cycling a selector is fine for five modes and hopeless for 250 destinations. The map already
--- shows where every destination is, so the natural way to choose one is to point at it: arm a row,
--- click near the destination, done. The click does not have to be accurate -- the nearest
--- destination within range wins -- because pixel-hunting a small icon is its own annoyance.
-function FieldQueueMapFrame:pickTargets()
-    local mode = self:currentMode()
-    local list = { { row = "target", label = i18n("fq_mapLblTarget", "Field destination") } }
-    if mode.second ~= nil then
-        table.insert(list, { row = "second", label = i18n(mode.second.key, mode.second.fallback) })
-    end
-    return list
-end
-
-function FieldQueueMapFrame:onClickPick()
-    local targets = self:pickTargets()
-    if #targets == 0 then return end
-    -- Repeated presses walk through the rows that can be picked, so one button serves every mode.
-    local ix = (self.pickingIndex or 0) + 1
-    if ix > #targets then
-        self:cancelPicking()
-        return
-    end
-    self.pickingIndex = ix
-    self.picking = targets[ix].row
-    self:setStatus(string.format(i18n("fq_mapPickHint", "Click the map near: %s"), targets[ix].label))
-    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
-end
-
-function FieldQueueMapFrame:cancelPicking()
-    self.picking = nil
-    self.pickingIndex = nil
-    self:setStatus("")
-    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
-end
-
--- Assign the destination nearest the click to the armed row. Returns true when it consumed the
--- click, so the map handler knows not to treat it as a field selection as well.
-function FieldQueueMapFrame:applyPick(worldX, worldZ)
-    if self.picking == nil then return false end
+-- Opened from a destination row. Shows EVERY destination with a live search box.
+--
+-- The two roles want opposite orderings, and cycling serves neither: a field destination is local
+-- to the field, while an unload or refill point is deliberately far from it -- a silo or a yard.
+-- Sorting by distance was right for the first and actively wrong for the second. Offering
+-- everything and letting typing narrow it avoids having to guess which rule applies.
+function FieldQueueMapFrame:openPicker(role)
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
-    local marker, dist = FieldQueueFields:getNearestMarker(worldX, worldZ, vehicle, 200)
-    if marker == nil then
-        self:setStatus(i18n("fq_mapPickNone", "No destination near there - try closer to one"))
-        return true
+    self.pickerRole = role
+    self.pickerAll = {}
+    for _, m in ipairs(FieldQueueFields:getMarkerPositions(vehicle)) do
+        table.insert(self.pickerAll, { name = m.name, group = m.group })
     end
-
-    if self.picking == "target" then
-        self.chosenTarget = marker.name
-    else
-        self.chosenSecond = marker.name
+    if #self.pickerAll == 0 then
+        -- No live AutoDrive graph: fall back to the cached names so the picker is never empty.
+        for name, data in pairs(FieldQueue.adMarkers or {}) do
+            table.insert(self.pickerAll, { name = name, group = data ~= nil and data.group or nil })
+        end
     end
-    self:setStatus(string.format("%s  (%.0f m)", marker.name, dist))
+    table.sort(self.pickerAll, function(a, b) return a.name < b.name end)
 
-    -- Move straight on to the next row that needs a destination, so setting up a two-marker mode
-    -- is two clicks rather than two clicks and two button presses.
-    local targets = self:pickTargets()
-    if (self.pickingIndex or 1) < #targets then
-        self.pickingIndex = self.pickingIndex + 1
-        self.picking = targets[self.pickingIndex].row
-        self:setStatus(string.format(i18n("fq_mapPickHint", "Click the map near: %s"),
-            targets[self.pickingIndex].label))
-    else
-        self.picking = nil
-        self.pickingIndex = nil
-    end
+    local label = (role == "target") and i18n("fq_mapLblTarget", "Field destination")
+        or (self.pickerLabel or i18n("fq_mapLblTarget", "Destination"))
+    if self.pickerTitle ~= nil then self.pickerTitle:setText(label) end
+    if self.pickSearch ~= nil then self.pickSearch:setText("") end
+    if self.pickList ~= nil then self.pickList:setDataSource(self) end
 
-    self:refreshSettings()
+    self:applyPickerFilter("")
+    self:setPickerVisible(true)
+end
+
+function FieldQueueMapFrame:setPickerVisible(visible)
+    if self.editorBox ~= nil then self.editorBox:setVisible(not visible) end
+    if self.pickerBox ~= nil then self.pickerBox:setVisible(visible) end
+    self.pickerOpen = visible
+    if not visible then self.pickerRole = nil end
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
-    return true
+end
+
+function FieldQueueMapFrame:applyPickerFilter(query)
+    query = tostring(query or ""):lower()
+    self.pickerRows, self.pickerMatches = {}, {}
+    for _, m in ipairs(self.pickerAll or {}) do
+        -- Search the group as well as the name: destinations are usually grouped by purpose, so
+        -- typing "hof" or "silo" should find them even when the name alone does not say so.
+        local hay = (m.name .. " " .. tostring(m.group or "")):lower()
+        if query == "" or hay:find(query, 1, true) ~= nil then
+            table.insert(self.pickerMatches, m)
+            table.insert(self.pickerRows,
+                (m.group ~= nil and m.group ~= "All")
+                    and string.format("%s   [%s]", m.name, m.group) or m.name)
+        end
+    end
+    if self.pickCount ~= nil then
+        self.pickCount:setText(string.format(i18n("fq_mapPickCount", "%d of %d destinations"),
+            #self.pickerMatches, #(self.pickerAll or {})))
+    end
+    if self.pickList ~= nil then self.pickList:reloadData() end
+end
+
+function FieldQueueMapFrame:onPickSearchChanged(element, text)
+    self:applyPickerFilter(text)
+end
+
+-- Enter takes the first match, so a search that narrows to one entry needs no further click.
+function FieldQueueMapFrame:onPickSearchEnter()
+    self:choosePicked(1)
+end
+
+function FieldQueueMapFrame:onClickPickList(list, section, index)
+    self:choosePicked(index)
+end
+
+function FieldQueueMapFrame:onDoubleClickPickList(list, section, index)
+    self:choosePicked(index)
+end
+
+function FieldQueueMapFrame:choosePicked(index)
+    local m = (self.pickerMatches or {})[index]
+    if m == nil then return end
+    if self.pickerRole == "target" then
+        self.chosenTarget = m.name
+    else
+        self.chosenSecond = m.name
+        FieldQueueMapFrame.lastSecondByMode[self:currentMode().adMode] = m.name
+    end
+    self:setPickerVisible(false)
+    self:refreshSettings()
+    self:updateMapHotspots()
+    self:setStatus(m.name)
 end
 
 -- Fill types this vehicle can actually carry. Offering the full game list would mostly offer
@@ -847,6 +982,9 @@ function FieldQueueMapFrame:refreshSettings()
         for _, m in ipairs(self:allMarkerNames(vehicle, fx, fz)) do
             table.insert(all, { name = m.name,
                 label = m.dist ~= nil and string.format("%s  (%.0f m)", m.name, m.dist) or m.name })
+        end
+        if self.chosenSecond == nil then
+            self.chosenSecond = FieldQueueMapFrame.lastSecondByMode[mode.adMode]
         end
         self.secondChoices = all
         self:applyChoices(self.secondOption, all, self.chosenSecond)

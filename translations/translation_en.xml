@@ -104,5 +104,8 @@
         <text name="fq_mapBtnPickCancel" text="Cancel"/>
         <text name="fq_mapPickHint" text="Click the map near: %s"/>
         <text name="fq_mapPickNone" text="No destination near there - try closer to one"/>
+        <text name="fq_mapBtnPickTarget" text="Choose destination"/>
+        <text name="fq_mapBtnPickSecond" text="2nd destination"/>
+        <text name="fq_mapPickCount" text="%d of %d destinations"/>
     </texts>
 </l10n>

@@ -104,5 +104,8 @@
         <text name="fq_mapBtnPickCancel" text="Abbrechen"/>
         <text name="fq_mapPickHint" text="Auf der Karte anklicken: %s"/>
         <text name="fq_mapPickNone" text="Kein Ziel in der Nähe - näher an ein Ziel klicken"/>
+        <text name="fq_mapBtnPickTarget" text="Ziel wählen"/>
+        <text name="fq_mapBtnPickSecond" text="2. Ziel wählen"/>
+        <text name="fq_mapPickCount" text="%d von %d Zielen"/>
     </texts>
 </l10n>
