@@ -366,11 +366,13 @@ local function nameMentionsField(markerName, fieldName)
     return false
 end
 
--- Resolve every AD marker to a field. Returns field key -> array of markers, best match first.
+-- Resolve every AD marker to a field. Returns field key -> array of markers (best match first)
+-- and marker name -> array of field keys.
 --
--- A marker is allowed to belong to exactly one field (its best tier), but a field can have many
--- markers -- big fields often have several entrances, and the player should be offered all of
--- them rather than whichever one we happened to pick.
+-- A field can have many markers: big fields often have several entrances and the player should be
+-- offered all of them, not whichever one we happened to pick. A marker can also serve several
+-- fields, but ONLY when its name says so ("F-200/201"); position alone attaches it to one field,
+-- otherwise every marker on a dense map would be offered for all its neighbours.
 function FieldQueueFields:resolveMarkers(vehicle)
     local markers = readAdMarkerPositions(vehicle)
     if markers == nil then
@@ -383,47 +385,70 @@ function FieldQueueFields:resolveMarkers(vehicle)
     local r = self.NEAR_RADIUS
 
     for _, m in ipairs(markers) do
-        local bestKey, bestTier, bestDist = nil, 0, math.huge
-
+        -- 1. Collect everything within reach, not just the nearest. A marker sitting between two
+        --    adjacent fields is the normal case on a dense map, and silently taking the closer one
+        --    is how field 250's own marker ended up attached to field 198.
+        local candidates = {}
         for _, key in ipairs(order) do
             local f = fields[key]
             local b = f.bounds
             -- Cheap rejection first: only fields whose bbox (grown by the radius) contains the
-            -- marker can possibly match, which keeps the polygon walk off the other 100 fields.
+            -- marker can possibly match, which keeps the polygon walk off the other 200 fields.
             if m.x >= b.minX - r and m.x <= b.maxX + r
                     and m.z >= b.minZ - r and m.z <= b.maxZ + r then
                 local d = distToPolygon(f.polygon, m.x, m.z)
-                local tier = nil
                 if d <= 0 then
-                    tier = self.TIER_ON
+                    table.insert(candidates, { key = key, tier = self.TIER_ON, dist = 0 })
                 elseif d <= r then
-                    tier = self.TIER_NEAR
-                end
-                if tier ~= nil and (tier > bestTier or (tier == bestTier and d < bestDist)) then
-                    bestKey, bestTier, bestDist = key, tier, d
+                    table.insert(candidates, { key = key, tier = self.TIER_NEAR, dist = d })
                 end
             end
         end
 
-        -- Nothing positional: fall back to the field number in the marker's name.
-        if bestKey == nil then
+        -- 2. Does the name single any of them out? A marker called "F-250" is the player stating
+        --    which field it serves, and that beats being a couple of metres closer to the
+        --    neighbour. Applied only among candidates position already allows, so a name can
+        --    refine the answer but never invent a match on the far side of the map -- which is
+        --    what keeps an incidental number like "Hof-252" from claiming a distant field 252.
+        local named = {}
+        for _, c in ipairs(candidates) do
+            if nameMentionsField(m.name, fields[c.key].name) then
+                table.insert(named, c)
+            end
+        end
+
+        local chosen
+        if #named > 0 then
+            -- Several named at once: the marker serves them all ("F-200/201"). Attaching it to
+            -- just one of them left the other field with no marker at all.
+            chosen = named
+        elseif #candidates > 0 then
+            table.sort(candidates, function(a, b)
+                if a.tier ~= b.tier then return a.tier > b.tier end
+                return a.dist < b.dist
+            end)
+            chosen = { candidates[1] }
+        else
+            -- Nothing positional at all: last resort, the field number in the marker name.
+            chosen = {}
             for _, key in ipairs(order) do
                 if nameMentionsField(m.name, fields[key].name) then
-                    bestKey, bestTier, bestDist = key, self.TIER_NAME, math.huge
+                    table.insert(chosen, { key = key, tier = self.TIER_NAME, dist = math.huge })
                     break
                 end
             end
         end
 
-        if bestKey ~= nil then
-            byField[bestKey] = byField[bestKey] or {}
-            table.insert(byField[bestKey], {
+        for _, c in ipairs(chosen) do
+            byField[c.key] = byField[c.key] or {}
+            table.insert(byField[c.key], {
                 name  = m.name,
                 group = m.group,
-                tier  = bestTier,
-                dist  = bestDist,
+                tier  = c.tier,
+                dist  = c.dist,
             })
-            byMarker[m.name] = bestKey
+            byMarker[m.name] = byMarker[m.name] or {}
+            table.insert(byMarker[m.name], c.key)
         end
     end
 
