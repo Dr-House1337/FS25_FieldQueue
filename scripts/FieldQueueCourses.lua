@@ -240,10 +240,12 @@ function FieldQueueCourses:startNext()
         return
     end
 
-    -- Start from the field's centre rather than the vehicle: the vehicle is usually nowhere near
-    -- the field when a queue is being planned, and the generator uses the start position to pick
-    -- the baseline edge.
-    local startPos = { x = req.field.cx, z = req.field.cz }
+    -- Start from the field's verified interior anchor, not the vehicle: the vehicle is usually
+    -- nowhere near the field when a queue is being planned. It must be dx/dz rather than the
+    -- centroid cx/cz -- the centroid of a concave field can sit outside it, and field boundary
+    -- detection started off the field returns no polygon at all, which reads as "generator
+    -- returned no course" with nothing to say why.
+    local startPos = { x = req.field.dx, z = req.field.dz }
 
     FieldQueue.vlog(string.format("[FieldQueue] Generating course: %s @ %.1fm from x=%.0f z=%.0f",
         req.fieldKey, req.workWidth, startPos.x, startPos.z))

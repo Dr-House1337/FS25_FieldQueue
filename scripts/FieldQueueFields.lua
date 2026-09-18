@@ -169,6 +169,46 @@ local function polygonCenter(poly)
     return sx / n, sz / n
 end
 
+-- A point GUARANTEED to lie inside the polygon, and comfortably inside rather than near an edge.
+--
+-- The average of the vertices is not good enough: for a concave field -- L-shaped, curved, or
+-- wrapped around an island -- it can fall outside the field entirely. Courseplay's own custom-field
+-- code concedes as much ("should be fine as long as the field is more or less concave"), and using
+-- it as the course generation anchor made field boundary detection come back empty.
+--
+-- Sample horizontal lines across the bounding box, collect the crossings with the boundary, and
+-- keep the midpoint of the widest interior span found. Crossings sort into entry/exit pairs, so
+-- odd-indexed gaps are inside the polygon by construction.
+local function polygonInteriorPoint(poly, bounds)
+    local bestX, bestZ, bestW = nil, nil, -1
+    local samples = 9
+    local n = #poly
+    for i = 1, samples do
+        local z = bounds.minZ + (bounds.maxZ - bounds.minZ) * (i / (samples + 1))
+        local xs = {}
+        local j = n
+        for k = 1, n do
+            local a, b = poly[k], poly[j]
+            if (a.z > z) ~= (b.z > z) then
+                local dz = b.z - a.z
+                if math.abs(dz) > 1e-9 then
+                    local t = (z - a.z) / dz
+                    table.insert(xs, a.x + t * (b.x - a.x))
+                end
+            end
+            j = k
+        end
+        table.sort(xs)
+        for k = 1, #xs - 1, 2 do
+            local w = xs[k + 1] - xs[k]
+            if w > bestW then
+                bestW, bestX, bestZ = w, (xs[k] + xs[k + 1]) * 0.5, z
+            end
+        end
+    end
+    return bestX, bestZ
+end
+
 --------------------------------------------------------
 -- Field catalogue
 --------------------------------------------------------
@@ -192,10 +232,24 @@ local function verticesToPolygon(list)
     return poly
 end
 
-local function makeDescriptor(kind, id, name, poly)
+-- anchorX/anchorZ: the game's own field position when there is one. Courseplay uses exactly that
+-- to start its field boundary detection, so it is the authoritative "this point is on the field".
+-- It is still verified, and replaced when it does not hold -- custom fields supply only a centroid,
+-- and nothing guarantees a map's field position sits inside an awkward boundary.
+local function makeDescriptor(kind, id, name, poly, anchorX, anchorZ)
     if #poly < 3 then return nil end   -- degenerate; nothing to click on or generate for
+    local bounds = polygonBounds(poly)
     local cx, cz = polygonCenter(poly)
-    local farmland = g_farmlandManager ~= nil and g_farmlandManager:getFarmlandAtWorldPosition(cx, cz) or nil
+
+    local dx, dz = anchorX, anchorZ
+    if dx == nil or dz == nil or not isPointInPolygon(poly, dx, dz) then
+        dx, dz = polygonInteriorPoint(poly, bounds)
+    end
+    if dx == nil or dz == nil then
+        dx, dz = cx, cz   -- nothing better available; the generator will report it if this fails
+    end
+
+    local farmland = g_farmlandManager ~= nil and g_farmlandManager:getFarmlandAtWorldPosition(dx, dz) or nil
     return {
         key     = kind .. ":" .. tostring(id),   -- stable id; this is what a saved queue stores
         kind    = kind,
@@ -203,8 +257,12 @@ local function makeDescriptor(kind, id, name, poly)
         name    = name,
         cx      = cx,
         cz      = cz,
+        -- Where to start field detection / course generation. Deliberately separate from cx/cz,
+        -- which is only a display and distance reference and may lie off the field.
+        dx      = dx,
+        dz      = dz,
         polygon = poly,
-        bounds  = polygonBounds(poly),
+        bounds  = bounds,
         -- Unowned fields stay selectable on purpose: contracts are a legitimate reason to queue a
         -- field you do not own. The UI marks them rather than hiding them.
         isOwned = farmland ~= nil and farmland.isOwned == true,
@@ -227,7 +285,9 @@ function FieldQueueFields:buildCatalogue(vehicle)
                 if okPoly and poly ~= nil then
                     local okId, id = pcall(function() return f:getId() end)
                     if okId and id ~= nil then
-                        local desc = makeDescriptor("game", id, tostring(id), poly)
+                        -- f.posX/posZ is the field position the game itself publishes and the one
+                        -- Courseplay anchors its detection to (CpFieldUtil.saveNextField).
+                        local desc = makeDescriptor("game", id, tostring(id), poly, f.posX, f.posZ)
                         if desc ~= nil then
                             fields[desc.key] = desc
                             table.insert(order, desc.key)
@@ -249,7 +309,12 @@ function FieldQueueFields:buildCatalogue(vehicle)
                 local name = "?"
                 local okName, n = pcall(function() return f:getName() end)
                 if okName and n ~= nil then name = tostring(n) end
-                local desc = makeDescriptor("custom", name, name, poly)
+                -- CustomField:getCenter is a plain vertex average, so it is offered as a hint and
+                -- discarded by makeDescriptor whenever it falls outside the drawn boundary.
+                local ax, az = nil, nil
+                local okC, cx0, cz0 = pcall(function() return f:getCenter() end)
+                if okC then ax, az = cx0, cz0 end
+                local desc = makeDescriptor("custom", name, name, poly, ax, az)
                 if desc ~= nil then
                     fields[desc.key] = desc
                     table.insert(order, desc.key)
@@ -517,8 +582,10 @@ function FieldQueueFields:dumpCmd(filter)
         if filter == nil or tostring(f.name):find(tostring(filter), 1, true) ~= nil then
             shown = shown + 1
             local list = byField ~= nil and byField[key] or nil
+            -- The anchor, not the centroid: this is the point generation actually starts from, so
+            -- it is the one worth being able to check against the map.
             print(string.format("  %-14s %-7s %s  x=%.0f z=%.0f  %d marker(s)",
-                f.key, f.kind, f.isOwned and "owned " or "-     ", f.cx, f.cz,
+                f.key, f.kind, f.isOwned and "owned " or "-     ", f.dx, f.dz,
                 list ~= nil and #list or 0))
             if list ~= nil then
                 matched = matched + 1
