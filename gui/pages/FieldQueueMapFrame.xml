@@ -48,34 +48,39 @@
                  mode needs its own extra markers, and the second-marker row relabels itself per
                  mode (unload / fillup / dump / source) rather than each mode getting its own
                  panel. -->
-            <Bitmap profile="fq_settingRow" position="0px -132px">
-                <MultiTextOption profile="fs25_settingsMultiTextOption" id="modeOption"
+            <!-- ORDER MATTERS. The three rows every mode uses come first and the two optional ones
+                 last, so hiding the optional rows never leaves a hole in the middle of the panel.
+                 With them interleaved, plain fieldwork showed Mode, Field destination, a gap, a
+                 gap, Course. This keeps the visible rows contiguous for every mode without having
+                 to reposition anything at runtime. -->
+            <Bitmap profile="fq_settingRow" position="0px -130px">
+                <MultiTextOption profile="fq_settingOption" id="modeOption"
                                  onClick="onSettingChanged" />
-                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblMode" text="" />
+                <Text profile="fq_settingTitle" id="lblMode" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -172px">
-                <MultiTextOption profile="fs25_settingsMultiTextOption" id="targetOption"
+            <Bitmap profile="fq_settingRow" position="0px -168px">
+                <MultiTextOption profile="fq_settingOption" id="targetOption"
                                  onClick="onSettingChanged" />
-                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblTarget" text="" />
+                <Text profile="fq_settingTitle" id="lblTarget" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -212px" id="rowSecond">
-                <MultiTextOption profile="fs25_settingsMultiTextOption" id="secondOption"
+            <Bitmap profile="fq_settingRow" position="0px -206px">
+                <MultiTextOption profile="fq_settingOption" id="courseOption"
                                  onClick="onSettingChanged" />
-                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblSecond" text="" />
+                <Text profile="fq_settingTitle" id="lblCourse" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -252px" id="rowFill">
-                <MultiTextOption profile="fs25_settingsMultiTextOption" id="fillOption"
+            <Bitmap profile="fq_settingRow" position="0px -244px" id="rowSecond">
+                <MultiTextOption profile="fq_settingOption" id="secondOption"
                                  onClick="onSettingChanged" />
-                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblFill" text="" />
+                <Text profile="fq_settingTitle" id="lblSecond" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -292px">
-                <MultiTextOption profile="fs25_settingsMultiTextOption" id="courseOption"
+            <Bitmap profile="fq_settingRow" position="0px -282px" id="rowFill">
+                <MultiTextOption profile="fq_settingOption" id="fillOption"
                                  onClick="onSettingChanged" />
-                <Text profile="fs25_settingsMultiTextOptionTitle" id="lblCourse" text="" />
+                <Text profile="fq_settingTitle" id="lblFill" text="" />
             </Bitmap>
 
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
@@ -159,10 +164,24 @@
 
         <!-- Lists. Four rows tall: a field has one to three entrances in practice, and a box sized
              for more just leaves a hole in the panel. Anything beyond four scrolls. -->
-        <!-- Settings row: title on the left, selector on the right, as the base game lays them
-             out. Anchored top-left so it sits where its y offset says, like every other row here. -->
-        <Profile name="fq_settingRow" extends="fs25_multiTextOptionContainer" with="anchorTopLeft">
-            <size value="420px 36px" />
+        <!-- Settings row, sized for THIS panel rather than inherited.
+             fs25_multiTextOptionContainer is 815px wide and 50px tall and its title is 450px - the
+             geometry of a full-width settings page. Dropped into a 420px side panel the selector
+             and title both overran the panel and spilled across the map. So the row is a plain
+             panel, and the selector and title are given widths that add up to fit inside it. -->
+        <Profile name="fq_settingRow" extends="emptyPanel" with="anchorTopLeft">
+            <size value="420px 34px" />
+        </Profile>
+        <Profile name="fq_settingOption" extends="fs25_settingsMultiTextOption">
+            <size value="215px 32px" />
+            <position value="0px 0px" />
+            <textSize value="14px" />
+        </Profile>
+        <Profile name="fq_settingTitle" extends="fs25_settingsMultiTextOptionTitle">
+            <size value="195px 20px" />
+            <width value="195px" />
+            <position value="4px 0px" />
+            <textSize value="14px" />
         </Profile>
 
         <Profile name="fq_mapListBox" extends="emptyPanel" with="anchorTopLeft">

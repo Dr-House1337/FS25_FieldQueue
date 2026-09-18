@@ -672,6 +672,9 @@ function FieldQueueMapFrame:refreshSettings()
 
     -- Field destination: the resolved candidates first, then every other marker, so a field whose
     -- automatic match is wrong -- or which has none at all -- can still be given one by hand.
+    -- With no field selected these rows have nothing to describe. Listing every marker on the map
+    -- would show an arbitrary one as if it had been chosen; a single entry also makes the widget
+    -- disable itself, which is the right look for a row that is not ready yet.
     local targetNames, seen = {}, {}
     if field ~= nil then
         local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
@@ -688,9 +691,11 @@ function FieldQueueMapFrame:refreshSettings()
                 end
             end
         end
-    end
-    for _, name in ipairs(self:allMarkerNames()) do
-        if not seen[name] then table.insert(targetNames, { name = name, label = name }) end
+        -- Then every other destination, so a field whose automatic match is wrong -- or which has
+        -- none at all -- can still be given one by hand.
+        for _, name in ipairs(self:allMarkerNames()) do
+            if not seen[name] then table.insert(targetNames, { name = name, label = name }) end
+        end
     end
     self.targetChoices = targetNames
     self:applyChoices(self.targetOption, targetNames, self.chosenTarget)
@@ -734,11 +739,13 @@ function FieldQueueMapFrame:refreshSettings()
             })
         end
     end
-    local width = FieldQueueCourses.getWorkWidth(vehicle)
-    table.insert(courseChoices, {
-        name = nil,
-        label = width ~= nil and string.format("generate at %.1f m", width) or "generate",
-    })
+    if field ~= nil then
+        local width = FieldQueueCourses.getWorkWidth(vehicle)
+        table.insert(courseChoices, {
+            name = nil,
+            label = width ~= nil and string.format("generate at %.1f m", width) or "generate",
+        })
+    end
     self.courseChoices = courseChoices
     self:applyChoices(self.courseOption, courseChoices, self.chosenCourseWidth)
 
