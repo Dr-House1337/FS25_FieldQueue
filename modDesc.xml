@@ -90,6 +90,7 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
         <sourceFile filename="scripts/gui/FieldQueuePDAFrame.lua"/>
         <sourceFile filename="scripts/FieldQueueSpec.lua"/>
         <sourceFile filename="scripts/FieldQueue.lua"/>
+        <sourceFile filename="scripts/FieldQueueFields.lua"/>
         <sourceFile filename="scripts/network/FQEvents.lua"/>
     </extraSourceFiles>
 </modDesc>

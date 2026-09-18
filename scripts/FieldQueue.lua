@@ -252,6 +252,13 @@ local function getAdEnv(vehicle)
     return adEnvCache
 end
 
+-- Public accessor for FieldQueueFields (AutoDrive marker resolution). Deliberately shares this
+-- one cached bridge and its one-shot warning instead of opening a second one: two bridges would
+-- mean two independent validations and two warnings for a single underlying failure.
+function FieldQueue.getAdEnvForFields(vehicle)
+    return getAdEnv(vehicle)
+end
+
 -- Drive to a destination marker, leaving the current field via AutoDrive's ExitFieldTask so the
 -- vehicle uses the field's designated exit (honoring the player's AD "exitField" setting:
 -- start / behind-start / closest) instead of cutting to the geometrically nearest waypoint.
