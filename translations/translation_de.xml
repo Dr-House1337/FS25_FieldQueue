@@ -87,5 +87,9 @@
         <text name="fq_mapLblCourses" text="Gespeicherte Kurse"/>
         <text name="fq_mapLblVehicle" text="Arbeitsfahrzeug"/>
         <text name="fq_mapHintPick" text="Ein Feld auf der Karte anklicken, um es auszuwählen."/>
+        <text name="fq_mapLblQueue" text="Warteschlange"/>
+        <text name="fq_mapBtnAdd" text="Feld hinzufügen"/>
+        <text name="fq_mapBtnRemove" text="Entfernen"/>
+        <text name="fq_mapBtnStart" text="Queue starten"/>
     </texts>
 </l10n>

@@ -856,6 +856,59 @@ function FieldQueue:moveJob(vehicle, index, direction)
     self:broadcastQueueState(vehicle)
 end
 
+-- Replace a vehicle's queue with a ready-made job list and start it. Used by the map menu, which
+-- builds its jobs in one go from selected fields rather than one addJob call at a time.
+--
+-- Server-side only by design: it is called after course generation, and the generated courses are
+-- already on the vehicle via setFieldWorkCourse (which syncs itself). A client reaching this would
+-- have to ship whole courses through an event, so it asks the server to run the existing per-job
+-- path instead.
+function FieldQueue:startQueueFromJobs(vehicle, jobs)
+    if vehicle == nil or jobs == nil or #jobs == 0 then return false end
+
+    -- Client refusal is deliberate, not an oversight. The courses these jobs reference were
+    -- generated locally and live in FieldQueue.courses on THIS machine; the server would look them
+    -- up, miss, and run the queue with no course. Shipping courses to the server needs the store
+    -- to sync (see FieldQueueCourses), which is the next piece of work. Until then, say so rather
+    -- than start something that cannot work.
+    if not g_currentMission:getIsServer() then
+        print("[FieldQueue] The map queue can currently only be started by the server " ..
+            "(single player, or the multiplayer host). Course syncing to a dedicated server " ..
+            "is not implemented yet.")
+        return false
+    end
+
+    local queue = self:getOrCreateQueue(vehicle)
+    if queue.isRunning then
+        self:handleError(vehicle, g_i18n:getText("fq_errAlreadyRunning"))
+        return false
+    end
+
+    queue.jobs = {}
+    for _, j in ipairs(jobs) do
+        table.insert(queue.jobs, {
+            adTargetName   = j.adTargetName or "",
+            cpCourseName   = j.cpCourseName or "",
+            adReturnName   = j.adReturnName,
+            adMode         = j.adMode or 1,
+            adSecondName   = j.adSecondName,
+            fillTypeName   = j.fillTypeName,
+            adWaitName     = j.adWaitName,
+            reverseOnField = j.reverseOnField,
+            -- Which field this job came from. Nothing in the runner reads it; it is here so a
+            -- queue can later be re-resolved from fields rather than from marker names.
+            fieldKey       = j.fieldKey,
+        })
+    end
+    queue.currentJobIndex = 1
+    queue.resumable = false
+    queue.state = FieldQueue.STATE.IDLE
+
+    self:broadcastQueueState(vehicle)
+    self:startQueue(vehicle)
+    return true
+end
+
 function FieldQueue:startQueue(vehicle)
     if not g_currentMission:getIsServer() then
         g_client:getServerConnection():sendEvent(FQStartQueueEvent.new(vehicle))

@@ -45,6 +45,57 @@ function FieldQueueMapFrame:initialize(menu)
     -- declare -- a big field really can have four or five entrances.
     self.markerRows = {}
     self.courseRows = {}
+    self.queueRows  = {}
+
+    -- The queue being built here: an ordered list of field KEYS, not names and not jobs. Keys
+    -- survive save/load and are resolved to an AutoDrive marker and a course only at start time,
+    -- so swapping the vehicle or regenerating a course does not invalidate the plan.
+    self.queue      = {}
+    self.queueIndex = 1
+    self:setupMenuButtons()
+end
+
+--------------------------------------------------------
+-- Footer buttons
+--------------------------------------------------------
+
+function FieldQueueMapFrame:setupMenuButtons()
+    local function txt(key, fallback)
+        return g_i18n:hasText(key) and g_i18n:getText(key) or fallback
+    end
+    self.btnBack = { inputAction = InputAction.MENU_BACK }
+    self.btnAdd = {
+        inputAction = InputAction.MENU_EXTRA_1,
+        text = txt("fq_mapBtnAdd", "Add field"),
+        callback = function() self:onClickAddField() end,
+    }
+    self.btnRemove = {
+        inputAction = InputAction.MENU_EXTRA_2,
+        text = txt("fq_mapBtnRemove", "Remove"),
+        callback = function() self:onClickRemoveField() end,
+    }
+    self.btnStart = {
+        inputAction = InputAction.MENU_ACCEPT,
+        text = txt("fq_mapBtnStart", "Start queue"),
+        callback = function() self:onClickStartQueue() end,
+    }
+end
+
+function FieldQueueMapFrame:getHasCustomMenuButtons()
+    return self.btnBack ~= nil
+end
+
+function FieldQueueMapFrame:getMenuButtonInfo()
+    if self.btnBack == nil then return nil end
+    local buttons = { self.btnBack }
+    -- Only offer what is actually possible right now: a footer full of actions that do nothing is
+    -- worse than a short one.
+    if self.selectedField ~= nil then table.insert(buttons, self.btnAdd) end
+    if #self.queue > 0 then
+        table.insert(buttons, self.btnRemove)
+        table.insert(buttons, self.btnStart)
+    end
+    return buttons
 end
 
 --------------------------------------------------------
@@ -54,11 +105,14 @@ end
 function FieldQueueMapFrame:getNumberOfItemsInSection(list, section)
     if list == self.markerList then return #self.markerRows end
     if list == self.courseList then return #self.courseRows end
+    if list == self.queueList  then return #self.queueRows end
     return 0
 end
 
 function FieldQueueMapFrame:populateCellForItemInSection(list, section, index, cell)
-    local rows = (list == self.markerList) and self.markerRows or self.courseRows
+    local rows = self.markerRows
+    if list == self.courseList then rows = self.courseRows
+    elseif list == self.queueList then rows = self.queueRows end
     local text = rows[index]
     if text ~= nil and cell.attributes ~= nil and cell.attributes.listItemText ~= nil then
         cell.attributes.listItemText:setText(text)
@@ -115,6 +169,7 @@ function FieldQueueMapFrame:onFrameOpen()
     -- Bind the lists once the elements exist. reloadData in refreshPanel does the rest.
     if self.markerList ~= nil then self.markerList:setDataSource(self) end
     if self.courseList ~= nil then self.courseList:setDataSource(self) end
+    if self.queueList  ~= nil then self.queueList:setDataSource(self) end
 
     self:setStaticLabels()
     self:refreshPanel()
@@ -145,6 +200,7 @@ function FieldQueueMapFrame:setStaticLabels()
     setText(self.lblField,    "fq_mapLblField",    "Field")
     setText(self.lblMarkers,  "fq_mapLblMarkers",  "AutoDrive destinations")
     setText(self.lblCourses,  "fq_mapLblCourses",  "Stored courses")
+    setText(self.lblQueue,    "fq_mapLblQueue",    "Queue")
     setText(self.lblVehicle,  "fq_mapLblVehicle",  "Working vehicle")
 end
 
@@ -189,6 +245,147 @@ end
 function FieldQueueMapFrame:selectField(field)
     self.selectedField = field
     self:refreshPanel()
+    -- The footer offers Add only when something is selected, so it has to be rebuilt here.
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+function FieldQueueMapFrame:onClickQueueList(list, section, index)
+    self.queueIndex = index or 1
+end
+
+--------------------------------------------------------
+-- Building the queue
+--------------------------------------------------------
+
+function FieldQueueMapFrame:onClickAddField()
+    local field = self.selectedField
+    if field == nil then return end
+    -- A field twice in a row would drive out and back for nothing. Further apart it is legitimate
+    -- (cultivate, then sow later in the same queue), so only the immediate repeat is refused.
+    if self.queue[#self.queue] == field.key then
+        self:setStatus(string.format("%s is already the last entry", field.name))
+        return
+    end
+    table.insert(self.queue, field.key)
+    self.queueIndex = #self.queue
+    self:setStatus(string.format("Added %s  (%d in queue)", field.name, #self.queue))
+    self:refreshPanel()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+function FieldQueueMapFrame:onClickRemoveField()
+    if #self.queue == 0 then return end
+    local ix = math.min(math.max(self.queueIndex or 1, 1), #self.queue)
+    table.remove(self.queue, ix)
+    self.queueIndex = math.min(ix, math.max(#self.queue, 1))
+    self:setStatus(string.format("%d in queue", #self.queue))
+    self:refreshPanel()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+function FieldQueueMapFrame:setStatus(text)
+    self.status = text
+    if self.hint ~= nil then self.hint:setText(text or "") end
+end
+
+--------------------------------------------------------
+-- Starting: resolve markers, ensure courses, hand to the queue runner
+--------------------------------------------------------
+
+-- Courses are generated one field at a time and generation is asynchronous, so starting is a
+-- chain rather than a function: walk the queue, generate whatever the library is missing for this
+-- vehicle's work width, and only build jobs once every field has a course. Doing it the other way
+-- -- starting first and generating on demand -- is what makes a queue fail forty minutes in.
+function FieldQueueMapFrame:onClickStartQueue()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then
+        self:setStatus("No working vehicle - get in one, or pick one first")
+        return
+    end
+    if #self.queue == 0 then return end
+
+    local width = FieldQueueCourses.getWorkWidth(vehicle)
+    if width == nil then
+        self:setStatus("This vehicle has no Courseplay work width")
+        return
+    end
+
+    local missing = {}
+    for _, key in ipairs(self.queue) do
+        if FieldQueueCourses:get(key, width) == nil then
+            table.insert(missing, key)
+        end
+    end
+
+    if #missing == 0 then
+        self:buildAndStart(vehicle, width)
+        return
+    end
+
+    self:setStatus(string.format("Generating %d course(s) at %.1f m...", #missing, width))
+    local pending = #missing
+    local failed = {}
+    for _, key in ipairs(missing) do
+        FieldQueueCourses:generate(key, vehicle, function(entry, err)
+            pending = pending - 1
+            if entry == nil then table.insert(failed, key .. ": " .. tostring(err)) end
+            self:setStatus(string.format("Generating... %d left", pending))
+            if pending == 0 then
+                if #failed > 0 then
+                    -- Refuse to start a partial queue: a field silently skipped is worse than a
+                    -- queue that did not start, because nobody is watching once it is running.
+                    self:setStatus("Could not generate: " .. failed[1])
+                    FieldQueue.vlog("[FieldQueue] Queue start aborted, failures: "
+                        .. table.concat(failed, " | "))
+                else
+                    self:buildAndStart(vehicle, width)
+                end
+                self:refreshPanel()
+            end
+        end)
+    end
+end
+
+-- Turn field keys into jobs in the shape FieldQueue already runs.
+--
+-- Deliberately no change to the queue runner or its job format: the state machine and its CP/AD
+-- handoffs are the hard-won part of this mod. The generated course is published into
+-- FieldQueue.courses under a synthetic name, which loadCpCourseForJob already understands and
+-- which reaches the vehicle through setFieldWorkCourse -- the same route that syncs it in
+-- multiplayer.
+function FieldQueueMapFrame:buildAndStart(vehicle, width)
+    local jobs = {}
+    for _, key in ipairs(self.queue) do
+        local field = FieldQueueFields:getField(key, vehicle)
+        local marker = FieldQueueFields:getBestMarkerForField(key, vehicle)
+        local entry = FieldQueueCourses:get(key, width)
+
+        if field == nil or entry == nil then
+            self:setStatus("Internal error: " .. tostring(key) .. " has no field or course")
+            return
+        end
+        if marker == nil then
+            self:setStatus(string.format("%s has no AutoDrive destination - pick one first",
+                field.name))
+            return
+        end
+
+        local courseName = entry.libKey
+        FieldQueue.courses[courseName] = entry.course
+
+        table.insert(jobs, {
+            adTargetName = marker.name,
+            cpCourseName = courseName,
+            adMode       = 1,          -- plain fieldwork; the other modes need their own markers
+            fieldKey     = key,        -- kept so a saved queue can be rebuilt from fields later
+        })
+    end
+
+    FieldQueue.vlog(string.format("[FieldQueue] Map queue: starting %d job(s) on %s",
+        #jobs, vehicle:getName()))
+    self:setStatus(string.format("Starting %d job(s)...", #jobs))
+    FieldQueue:startQueueFromJobs(vehicle, jobs)
+    if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
 end
 
 --------------------------------------------------------
@@ -326,6 +523,25 @@ function FieldQueueMapFrame:refreshPanel()
         set(self.hint, "")
     end
 
+    -- The queue is independent of which field happens to be selected, so it is rebuilt every time
+    -- rather than only inside the "a field is selected" branch.
+    self.queueRows = {}
+    for i, key in ipairs(self.queue) do
+        local f = FieldQueueFields:getField(key, vehicle)
+        local name = f ~= nil and f.name or key
+        local area = f ~= nil and string.format("  %.1f ha", f.areaHa or 0) or ""
+        table.insert(self.queueRows, string.format("%d.  %s%s", i, tostring(name), area))
+    end
+    if #self.queueRows == 0 then
+        table.insert(self.queueRows, "empty - select a field and press Add")
+    end
+
     if self.markerList ~= nil then self.markerList:reloadData() end
     if self.courseList ~= nil then self.courseList:reloadData() end
+    if self.queueList  ~= nil then self.queueList:reloadData() end
+
+    -- setStatus writes the hint directly, so restore it after a refresh clears it.
+    if self.status ~= nil and self.status ~= "" and self.hint ~= nil then
+        self.hint:setText(self.status)
+    end
 end

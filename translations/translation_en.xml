@@ -87,5 +87,9 @@
         <text name="fq_mapLblCourses" text="Stored courses"/>
         <text name="fq_mapLblVehicle" text="Working vehicle"/>
         <text name="fq_mapHintPick" text="Click a field on the map to select it."/>
+        <text name="fq_mapLblQueue" text="Queue"/>
+        <text name="fq_mapBtnAdd" text="Add field"/>
+        <text name="fq_mapBtnRemove" text="Remove"/>
+        <text name="fq_mapBtnStart" text="Start queue"/>
     </texts>
 </l10n>
