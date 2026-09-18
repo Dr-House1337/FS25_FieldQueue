@@ -126,20 +126,29 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:onClickMap(element, worldX, worldZ)
-    FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f", worldX or -1, worldZ or -1))
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(worldX, worldZ, vehicle)
+    FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f -> %s",
+        worldX or -1, worldZ or -1, field ~= nil and field.key or "no field here"))
+    -- A click on bare ground is a deliberate deselect, so this one may pass nil.
     self:selectField(field)
     return true
 end
 
 -- A hotspot click gives us the icon rather than the point, so resolve through its world position.
--- Field hotspots sit on their field, so this lands on the same answer as clicking the field body.
+--
+-- IMPORTANT: the GUI fires onClickMap AND onClickHotspot for the same click. Whichever runs last
+-- wins, and this one does -- so if it selected unconditionally, clicking a field whose icon happens
+-- to be a vehicle or a farm marker would resolve to no field and wipe the selection onClickMap had
+-- just made correctly. It therefore only ever UPGRADES the selection and never clears it; empty
+-- ground is onClickMap's business.
 function FieldQueueMapFrame:onClickHotspot(element, hotspot)
-    FieldQueue.vlog("[FieldQueue] hotspot click: " .. tostring(hotspot ~= nil))
     if hotspot == nil or hotspot.worldX == nil or hotspot.worldZ == nil then return false end
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(hotspot.worldX, hotspot.worldZ, vehicle)
+    FieldQueue.vlog(string.format("[FieldQueue] hotspot click: x=%.1f z=%.1f -> %s",
+        hotspot.worldX, hotspot.worldZ, field ~= nil and field.key or "no field (selection kept)"))
+    if field == nil then return false end
     self:selectField(field)
     return true
 end
@@ -192,6 +201,24 @@ function FieldQueueMapFrame.diagCmd()
     end
     print("  selected field         : " .. tostring(page.selectedField ~= nil
         and page.selectedField.key or "none"))
+
+    -- The panel writes through a guarded setter, so an id that failed to bind swallows its text
+    -- silently and the page just looks like it ignored the click. Name any that are missing.
+    local missing = {}
+    for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMarkers", "valMarker1",
+                          "lblCourses", "valCourse1", "lblVehicle", "valVehicle", "hint" }) do
+        if page[id] == nil then table.insert(missing, id) end
+    end
+    if #missing > 0 then
+        print("  UNBOUND panel elements : " .. table.concat(missing, ", "))
+    else
+        print("  panel elements         : all bound")
+        print("  valField text          : '" .. tostring(page.valField.text) .. "'")
+        print("  panel absPos/absSize   : " ..
+            string.format("%.3f,%.3f  %.3f x %.3f",
+                page.infoPanel.absPosition[1], page.infoPanel.absPosition[2],
+                page.infoPanel.absSize[1], page.infoPanel.absSize[2]))
+    end
 end
 
 addConsoleCommand("fqMapDiag", "FieldQueue: report map page state", "diagCmd", FieldQueueMapFrame)
