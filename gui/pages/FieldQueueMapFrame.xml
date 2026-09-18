@@ -21,9 +21,11 @@
                onDrawPostIngameMap="onDrawPostIngameMap" />
     <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false" />
 
-    <GuiElement profile="fs25_menuContainer">
-
-        <!-- Right-hand information panel. Anchored right so the map keeps the rest of the screen. -->
+        <!-- Right-hand information panel, a DIRECT child of GUI rather than nested in
+             fs25_menuContainer. That container is a centred content box with its own position, so
+             anchoring the panel inside it anchored to the box and not the screen: the panel landed
+             at y = -0.157 and hung off the bottom edge. Courseplay's side panels are likewise
+             top-level siblings of the map. -->
         <GuiElement profile="fq_mapPanel" id="infoPanel">
 
             <Bitmap profile="fq_mapPanelBg" />
@@ -57,7 +59,6 @@
 
             <Text profile="fq_mapHint"       position="24px -430px" size="452px 60px" text="" id="hint" />
         </GuiElement>
-    </GuiElement>
 
     <GUIProfiles>
         <Profile name="fq_mapPanel" extends="emptyPanel" with="anchorTopRight pivotTopRight">
