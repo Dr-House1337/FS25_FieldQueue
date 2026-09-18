@@ -63,7 +63,18 @@ function FieldQueueMapFrame:setupMenuButtons()
     local function txt(key, fallback)
         return g_i18n:hasText(key) and g_i18n:getText(key) or fallback
     end
-    self.btnBack = { inputAction = InputAction.MENU_BACK }
+    -- The back button MUST carry its own callback here. TabbedMenu:getPageButtonInfo replaces
+    -- defaultMenuButtonInfo entirely as soon as a page reports custom buttons, so the default
+    -- back handler disappears with it. Inside the base game's in-game menu a page can get away
+    -- with a bare { inputAction = MENU_BACK } because that menu re-supplies the handler; a
+    -- standalone menu has nobody to do that, and Esc silently stops closing the menu.
+    self.btnBack = {
+        inputAction = InputAction.MENU_BACK,
+        text = txt("button_back", "Back"),
+        callback = function()
+            if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
+        end,
+    }
     self.btnAdd = {
         inputAction = InputAction.MENU_EXTRA_1,
         text = txt("fq_mapBtnAdd", "Add field"),
@@ -381,10 +392,28 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
         })
     end
 
-    FieldQueue.vlog(string.format("[FieldQueue] Map queue: starting %d job(s) on %s",
+    -- Printed unconditionally, not through vlog: this is the hand-off from the menu to the queue
+    -- runner, and when it goes wrong the only visible symptom is a menu that does not close.
+    print(string.format("[FieldQueue] Map queue: starting %d job(s) on %s",
         #jobs, vehicle:getName()))
+    for i, j in ipairs(jobs) do
+        print(string.format("[FieldQueue]   %d. field %s -> marker '%s', course '%s'",
+            i, tostring(j.fieldKey), tostring(j.adTargetName), tostring(j.cpCourseName)))
+    end
     self:setStatus(string.format("Starting %d job(s)...", #jobs))
-    FieldQueue:startQueueFromJobs(vehicle, jobs)
+
+    -- pcall because a GUI callback that raises is swallowed by the menu system: the handler simply
+    -- stops, the menu stays open, and nothing anywhere says why. That is exactly what happened on
+    -- the first run of this path.
+    local ok, err = pcall(function()
+        return FieldQueue:startQueueFromJobs(vehicle, jobs)
+    end)
+    if not ok then
+        print("[FieldQueue] ERROR starting the queue: " .. tostring(err))
+        self:setStatus("Could not start: see log")
+        return
+    end
+
     if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
 end
 
