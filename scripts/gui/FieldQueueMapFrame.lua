@@ -40,6 +40,29 @@ end
 
 function FieldQueueMapFrame:initialize(menu)
     self.fqMenu = menu
+    -- Backing arrays for the two SmoothLists. Rows are plain strings; the lists exist so the panel
+    -- grows with the data instead of being capped at however many Text elements the XML happens to
+    -- declare -- a big field really can have four or five entrances.
+    self.markerRows = {}
+    self.courseRows = {}
+end
+
+--------------------------------------------------------
+-- List data source
+--------------------------------------------------------
+
+function FieldQueueMapFrame:getNumberOfItemsInSection(list, section)
+    if list == self.markerList then return #self.markerRows end
+    if list == self.courseList then return #self.courseRows end
+    return 0
+end
+
+function FieldQueueMapFrame:populateCellForItemInSection(list, section, index, cell)
+    local rows = (list == self.markerList) and self.markerRows or self.courseRows
+    local text = rows[index]
+    if text ~= nil and cell.attributes ~= nil and cell.attributes.listItemText ~= nil then
+        cell.attributes.listItemText:setText(text)
+    end
 end
 
 --------------------------------------------------------
@@ -88,6 +111,10 @@ function FieldQueueMapFrame:onFrameOpen()
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     FieldQueueFields:getFields(vehicle)
     FieldQueueFields:resolveMarkers(vehicle)
+
+    -- Bind the lists once the elements exist. reloadData in refreshPanel does the rest.
+    if self.markerList ~= nil then self.markerList:setDataSource(self) end
+    if self.courseList ~= nil then self.courseList:setDataSource(self) end
 
     self:setStaticLabels()
     self:refreshPanel()
@@ -205,8 +232,9 @@ function FieldQueueMapFrame.diagCmd()
     -- The panel writes through a guarded setter, so an id that failed to bind swallows its text
     -- silently and the page just looks like it ignored the click. Name any that are missing.
     local missing = {}
-    for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMarkers", "valMarker1",
-                          "lblCourses", "valCourse1", "lblVehicle", "valVehicle", "hint" }) do
+    for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMarkers", "markerList",
+                          "lblCourses", "courseList", "lblVehicle", "valVehicle", "hint",
+                          "headerPanel", "infoPanel" }) do
         if page[id] == nil then table.insert(missing, id) end
     end
     if #missing > 0 then
@@ -253,55 +281,46 @@ function FieldQueueMapFrame:refreshPanel()
         set(self.valVehicle, "-")
     end
 
+    self.markerRows = {}
+    self.courseRows = {}
+
     if field == nil then
         set(self.valField, "-")
-        set(self.valMarker1, "")
-        set(self.valMarker2, "")
-        set(self.valMarker3, "")
-        set(self.valCourse1, "")
-        set(self.valCourse2, "")
-        set(self.valCourse3, "")
         set(self.hint, g_i18n:hasText("fq_mapHintPick") and g_i18n:getText("fq_mapHintPick")
             or "Click a field on the map to select it.")
-        return
-    end
+    else
+        set(self.valField, string.format("%s %s%s",
+            field.kind == "custom" and "Custom" or "Field",
+            tostring(field.name),
+            field.isOwned and "" or "   (not owned)"))
 
-    set(self.valField, string.format("%s %s%s",
-        field.kind == "custom" and "Custom" or "Field",
-        tostring(field.name),
-        field.isOwned and "" or "   (not owned)"))
-
-    local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
-    local mSlots = { self.valMarker1, self.valMarker2, self.valMarker3 }
-    for i = 1, #mSlots do
-        local mk = markers ~= nil and markers[i] or nil
-        if mk ~= nil then
-            -- Show how the marker was matched, not just its name: a "near 40 m" match is worth a
-            -- second look, and hiding that is how a wrong destination gets driven unattended.
-            local how = TIER_TEXT[mk.tier] or "?"
-            if mk.dist ~= nil and mk.dist < math.huge and mk.tier ~= 3 then
-                how = string.format("%s %.0f m", how, mk.dist)
+        local markers = FieldQueueFields:getMarkersForField(field.key, vehicle)
+        if markers ~= nil then
+            for _, mk in ipairs(markers) do
+                -- Show HOW the marker was matched, not just its name: a "near 40 m" match deserves
+                -- a second look, and hiding that is how a wrong destination gets driven unattended.
+                local how = TIER_TEXT[mk.tier] or "?"
+                if mk.dist ~= nil and mk.dist < math.huge and mk.tier ~= FieldQueueFields.TIER_ON then
+                    how = string.format("%s %.0f m", how, mk.dist)
+                end
+                table.insert(self.markerRows, string.format("%s   [%s]", mk.name, how))
             end
-            set(mSlots[i], string.format("%s   [%s]", mk.name, how))
-        elseif i == 1 then
-            set(mSlots[i], "none found -- pick one manually")
-        else
-            set(mSlots[i], "")
         end
+        if #self.markerRows == 0 then
+            table.insert(self.markerRows, "none found - pick one manually")
+        end
+
+        for _, e in ipairs(FieldQueueCourses:getVariants(field.key)) do
+            table.insert(self.courseRows,
+                string.format("%.1f m   %d wp   %s", e.workWidth, e.waypoints, e.vehicleName))
+        end
+        if #self.courseRows == 0 then
+            table.insert(self.courseRows, "none stored - will be generated")
+        end
+
+        set(self.hint, string.format("Anchor  x %.0f  z %.0f", field.dx, field.dz))
     end
 
-    local variants = FieldQueueCourses:getVariants(field.key)
-    local cSlots = { self.valCourse1, self.valCourse2, self.valCourse3 }
-    for i = 1, #cSlots do
-        local e = variants[i]
-        if e ~= nil then
-            set(cSlots[i], string.format("%.1f m   %d wp   %s", e.workWidth, e.waypoints, e.vehicleName))
-        elseif i == 1 then
-            set(cSlots[i], "none stored -- will be generated")
-        else
-            set(cSlots[i], "")
-        end
-    end
-
-    set(self.hint, string.format("Anchor x=%.0f z=%.0f", field.dx, field.dz))
+    if self.markerList ~= nil then self.markerList:reloadData() end
+    if self.courseList ~= nil then self.courseList:reloadData() end
 end

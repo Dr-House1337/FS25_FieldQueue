@@ -6,23 +6,22 @@
   The InGameMap element hands us onClickMap(element, worldX, worldZ) and
   onClickHotspot(element, hotspot) - world coordinates, already converted. That is the whole
   field-picking mechanism: coordinates resolve to a field exactly, so nothing has to be guessed
-  from names.
+  from names. The map OBJECT is borrowed from the base game at runtime
+  (g_inGameMenu.baseIngameMap); a second independent map would fight the base game's for hotspot
+  state.
 
-  The map OBJECT itself is not created here. It is borrowed from the base game at runtime
-  (g_inGameMenu.baseIngameMap) via setIngameMap, the same way Courseplay does it; a second
-  independent map would fight the base game's for hotspot state.
-
-  LAYOUT, copied from Courseplay's CourseGeneratorFrame because guessing at it cost several
-  rounds:
-    * a full-height backdrop is a direct child of GUI, extending fs25_fullScreenBackground with a
-      pivot and a fixed width - purely a visual backdrop, never a content parent;
-    * CONTENT lives inside a container extending fs25_menuContainer with anchorTopRight, because
-      fs25_menuContainer alone is a centred box and anchoring inside it anchors to the box;
-    * content panels are emptyPanel with anchorTopRight and their size set in the PROFILE;
-    * every child of a right-anchored panel carries anchorTopRight too.
-  Note "anchorTopRight" on its own, without a pivot profile. Adding pivotTopRight as well shifts
-  the element by its own size, which is what pushed this panel to y = -0.157, off the bottom of
-  the screen, while it was otherwise working perfectly.
+  LAYOUT - the native FS25 idiom, taken from FieldQueuePDAFrame.xml and Courseplay's frames rather
+  than invented:
+    * the panel is a ThreePartBitmap using fs25_subCategoryContainerBg, which is what gives a box
+      the bevelled FS25 panel look, with fs25_subCategoryContainer inside it for the standard
+      padding;
+    * inside a fixed-size box, children position from the BOTTOM-LEFT with y increasing upward
+      (y=660 in a 700px box is near its top). That is the convention the rest of this mod uses;
+    * variable-length data uses SmoothList with an alternating row background, the two clipper
+      bitmaps that fade its top and bottom edges, and a slider box - not a fixed number of Text
+      rows, which cannot grow and never looks native;
+    * anchorTopRight positions the panel in the container, and is used WITHOUT a pivot profile: a
+      pivot shifts an element by its own size, which previously pushed the whole panel off screen.
 -->
 <GUI name="fieldQueueMapFrame">
 
@@ -31,87 +30,125 @@
                onDrawPostIngameMap="onDrawPostIngameMap" />
     <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false" />
 
+    <!-- Full-height backdrop behind the panel, separating it from the map. Backdrop only: it
+         extends fs25_fullScreenBackground, which is already screen anchored, and never parents
+         content. -->
     <ThreePartBitmap profile="fq_mapSideBg" id="rightBackground" />
 
     <GuiElement profile="fq_mapMenuContainer">
-        <GuiElement profile="fq_mapPanel" id="infoPanel">
 
-            <Text profile="fq_mapTitleText" id="panelTitle" position="0px 0px" text="" />
-
-            <Text profile="fq_mapLabel" position="0px -44px"  text="" id="lblField" />
-            <Text profile="fq_mapValue" position="0px -66px"  text="" id="valField" />
-
-            <Text profile="fq_mapLabel" position="0px -104px" text="" id="lblMarkers" />
-            <Text profile="fq_mapValue" position="0px -126px" text="" id="valMarker1" />
-            <Text profile="fq_mapValue" position="0px -148px" text="" id="valMarker2" />
-            <Text profile="fq_mapValue" position="0px -170px" text="" id="valMarker3" />
-
-            <Text profile="fq_mapLabel" position="0px -208px" text="" id="lblCourses" />
-            <Text profile="fq_mapValue" position="0px -230px" text="" id="valCourse1" />
-            <Text profile="fq_mapValue" position="0px -252px" text="" id="valCourse2" />
-            <Text profile="fq_mapValue" position="0px -274px" text="" id="valCourse3" />
-
-            <!-- Which vehicle the page is acting for. A standalone menu can be opened on foot, so
-                 this is shown rather than assumed. -->
-            <Text profile="fq_mapLabel" position="0px -312px" text="" id="lblVehicle" />
-            <Text profile="fq_mapValue" position="0px -334px" text="" id="valVehicle" />
-
-            <Text profile="fq_mapHint"  position="0px -376px" text="" id="hint" />
+        <GuiElement profile="fs25_menuHeaderPanel" id="headerPanel" position="0px 90px" width="440px">
+            <Text profile="fs25_menuHeaderTitle" id="panelTitle" text="" />
         </GuiElement>
+
+        <ThreePartBitmap profile="fs25_subCategoryContainerBg" id="infoPanel"
+                         position="0px 0px" width="440px" height="700px">
+            <GuiElement profile="fs25_subCategoryContainer" width="400px">
+
+                <Text profile="fq_mapLabel" position="0px 664px" text="" id="lblField" />
+                <Text profile="fq_mapValue" position="0px 636px" text="" id="valField" />
+
+                <ThreePartBitmap profile="fs25_lineSeparatorTopHighlighted"
+                                 position="0px 622px" width="400px" />
+
+                <Text profile="fq_mapLabel" position="0px 588px" text="" id="lblMarkers" />
+                <GuiElement position="0px 424px" width="400px" height="160px">
+                    <SmoothList id="markerList" profile="fq_mapList"
+                                startClipperElementName="markerListStart"
+                                endClipperElementName="markerListEnd">
+                        <ListItem profile="fq_mapListItem">
+                            <Bitmap profile="fq_mapRowBg" name="alternating" />
+                            <Text profile="fq_mapListItemText" name="listItemText" size="400px 28px" />
+                        </ListItem>
+                    </SmoothList>
+                    <Bitmap profile="fs25_secondaryMenuStartClipper" name="markerListStart" />
+                    <Bitmap profile="fs25_secondaryMenuStopClipper"  name="markerListEnd" />
+                    <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
+                        <Slider profile="fs25_listSlider" dataElementId="markerList" />
+                    </ThreePartBitmap>
+                </GuiElement>
+
+                <Text profile="fq_mapLabel" position="0px 382px" text="" id="lblCourses" />
+                <GuiElement position="0px 218px" width="400px" height="160px">
+                    <SmoothList id="courseList" profile="fq_mapList"
+                                startClipperElementName="courseListStart"
+                                endClipperElementName="courseListEnd">
+                        <ListItem profile="fq_mapListItem">
+                            <Bitmap profile="fq_mapRowBg" name="alternating" />
+                            <Text profile="fq_mapListItemText" name="listItemText" size="400px 28px" />
+                        </ListItem>
+                    </SmoothList>
+                    <Bitmap profile="fs25_secondaryMenuStartClipper" name="courseListStart" />
+                    <Bitmap profile="fs25_secondaryMenuStopClipper"  name="courseListEnd" />
+                    <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
+                        <Slider profile="fs25_listSlider" dataElementId="courseList" />
+                    </ThreePartBitmap>
+                </GuiElement>
+
+                <ThreePartBitmap profile="fs25_lineSeparatorTopHighlighted"
+                                 position="0px 198px" width="400px" />
+
+                <!-- Which vehicle the page is acting for. A standalone menu can be opened on foot,
+                     so this is shown rather than assumed. -->
+                <Text profile="fq_mapLabel" position="0px 164px" text="" id="lblVehicle" />
+                <Text profile="fq_mapValue" position="0px 136px" text="" id="valVehicle" />
+
+                <Text profile="fq_mapHint"  position="0px 60px"  text="" id="hint" />
+            </GuiElement>
+        </ThreePartBitmap>
     </GuiElement>
 
     <GUIProfiles>
-        <!-- Backdrop only. Extends the full-screen background so it is already screen-anchored,
-             then constrained to a strip on the right, exactly as cpRightSideBackground does. -->
         <Profile name="fq_mapSideBg" extends="fs25_fullScreenBackground" with="pivotMiddleRight">
             <height value="100%" />
-            <width value="460px" />
+            <width value="500px" />
         </Profile>
 
         <Profile name="fq_mapMenuContainer" extends="fs25_menuContainer" with="anchorTopRight">
             <position value="20px 0px" />
         </Profile>
 
-        <Profile name="fq_mapPanel" extends="emptyPanel" with="anchorTopRight">
-            <size value="420px 700px" />
-        </Profile>
-
-        <Profile name="fq_mapTitleText" extends="fs25_textDefault" with="anchorTopRight">
-            <size value="420px 30px" />
-            <textSize value="20px" />
-            <textBold value="true" />
-            <textAlignment value="left" />
-            <textOffset value="10px 0px" />
-            <textColor value="$preset_fs25_colorMainHighlight" />
-        </Profile>
-
-        <!-- Defined here rather than reused from FieldQueuePDAFrame.xml: profiles registered
-             inline in another GUI file only exist once that file has loaded, and this page must
-             not depend on the order the two are loaded in. -->
-        <Profile name="fq_mapLabel" extends="fs25_textDefault" with="anchorTopRight">
-            <size value="420px 20px" />
+        <!-- Row text styles. Defined here rather than reused from FieldQueuePDAFrame.xml: profiles
+             registered inline in another GUI file only exist once that file has loaded, and this
+             page must not depend on the order the two are loaded in. -->
+        <Profile name="fq_mapLabel" extends="fs25_textDefault">
+            <size value="400px 24px" />
             <textSize value="14px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textAlignment value="left" />
-            <textOffset value="10px 0px" />
             <textColor value="$preset_colorWhite_50" />
         </Profile>
 
-        <Profile name="fq_mapValue" extends="fs25_textDefault" with="anchorTopRight">
-            <size value="420px 22px" />
-            <textSize value="15px" />
-            <textAlignment value="left" />
-            <textOffset value="10px 0px" />
+        <Profile name="fq_mapValue" extends="fs25_textDefault">
+            <size value="400px 26px" />
+            <textSize value="16px" />
             <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
 
-        <Profile name="fq_mapHint" extends="fs25_textDefault" with="anchorTopRight">
-            <size value="420px 60px" />
+        <Profile name="fq_mapHint" extends="fs25_textDefault">
+            <size value="400px 22px" />
             <textSize value="13px" />
-            <textAlignment value="left" />
-            <textOffset value="10px 0px" />
             <textColor value="$preset_colorWhite_50" />
+        </Profile>
+
+        <Profile name="fq_mapList" extends="emptyPanel"
+                 with="anchorStretchingYStretchingX pivotTopLeft" />
+        <Profile name="fq_mapListItem" extends="emptyPanel"
+                 with="anchorTopStretchingX pivotTopLeft">
+            <height value="28px" />
+        </Profile>
+        <Profile name="fq_mapRowBg" extends="baseReference"
+                 with="anchorStretchingYStretchingX">
+            <imageColor value="$preset_fs25_colorGrey" />
+            <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyDark_50" />
+        </Profile>
+        <Profile name="fq_mapListItemText" extends="fs25_textDefault"
+                 with="anchorStretchingYLeft">
+            <textSize value="14px" />
+            <textOffset value="8px 0px" />
+            <textColor value="$preset_fs25_colorMainLight" />
+            <textSelectedColor value="$preset_fs25_colorMainDark" />
         </Profile>
     </GUIProfiles>
 </GUI>
