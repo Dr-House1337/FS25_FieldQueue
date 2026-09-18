@@ -80,5 +80,12 @@
         <text name="fq_errCpStopped" text="Courseplay stopped - queue aborted"/>
         <text name="fq_errUnloaderNoStart" text="AutoDrive (unloader) could not start"/>
         <text name="fq_errFertStall" text="Fertilize: neither AutoDrive nor Courseplay active - queue aborted"/>
+        <text name="input_FQ_MENU" text="Field Queue: open map menu"/>
+        <text name="fq_mapTitle" text="Field Queue"/>
+        <text name="fq_mapLblField" text="Field"/>
+        <text name="fq_mapLblMarkers" text="AutoDrive destinations"/>
+        <text name="fq_mapLblCourses" text="Stored courses"/>
+        <text name="fq_mapLblVehicle" text="Working vehicle"/>
+        <text name="fq_mapHintPick" text="Click a field on the map to select it."/>
     </texts>
 </l10n>

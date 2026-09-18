@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+
+<!--
+  Map page of the standalone FieldQueue menu.
+
+  The InGameMap element hands us onClickMap(element, worldX, worldZ) and
+  onClickHotspot(element, hotspot) - world coordinates, already converted. That is the whole
+  field-picking mechanism: coordinates resolve to a field exactly, so nothing has to be guessed
+  from names.
+
+  The map OBJECT itself is not created here. It is borrowed from the base game at runtime
+  (g_inGameMenu.baseIngameMap) via setIngameMap, the same way Courseplay does it; a second
+  independent map would fight the base game's for hotspot state.
+
+  This first cut is read-only: pick a field, see what we know about it. Queue building comes next.
+-->
+<GUI name="fieldQueueMapFrame">
+
+    <InGameMap id="ingameMap" profile="ingameMapOverview" cursorId="mapCursor"
+               onClickMap="onClickMap" onClickHotspot="onClickHotspot"
+               onDrawPostIngameMap="onDrawPostIngameMap" />
+    <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false" />
+
+    <GuiElement profile="fs25_menuContainer">
+
+        <!-- Right-hand information panel. Anchored right so the map keeps the rest of the screen. -->
+        <GuiElement profile="fq_mapPanel">
+
+            <Bitmap profile="fq_mapPanelBg" />
+
+            <Text profile="fs25_menuHeaderTitle" id="panelTitle"
+                  position="24px -24px" size="452px 34px" text="" />
+
+            <Bitmap profile="fs25_lineSeparatorTopHighlighted"
+                    position="24px -64px" size="452px 2px" />
+
+            <!-- Field facts. Populated from FieldQueueFields in onFieldSelected. -->
+            <Text profile="fq_mapLabel"      position="24px -84px"  size="452px 20px" text="" id="lblField" />
+            <Text profile="fq_mapValue"      position="24px -106px" size="452px 22px" text="" id="valField" />
+
+            <Text profile="fq_mapLabel"      position="24px -140px" size="452px 20px" text="" id="lblMarkers" />
+            <Text profile="fq_mapValue"      position="24px -162px" size="452px 22px" text="" id="valMarker1" />
+            <Text profile="fq_mapValue"      position="24px -184px" size="452px 22px" text="" id="valMarker2" />
+            <Text profile="fq_mapValue"      position="24px -206px" size="452px 22px" text="" id="valMarker3" />
+
+            <Text profile="fq_mapLabel"      position="24px -240px" size="452px 20px" text="" id="lblCourses" />
+            <Text profile="fq_mapValue"      position="24px -262px" size="452px 22px" text="" id="valCourse1" />
+            <Text profile="fq_mapValue"      position="24px -284px" size="452px 22px" text="" id="valCourse2" />
+            <Text profile="fq_mapValue"      position="24px -306px" size="452px 22px" text="" id="valCourse3" />
+
+            <!-- Which vehicle the page is acting for. A standalone menu can be opened on foot, so
+                 this is shown rather than assumed. -->
+            <Bitmap profile="fs25_lineSeparatorTopHighlighted"
+                    position="24px -350px" size="452px 2px" />
+            <Text profile="fq_mapLabel"      position="24px -362px" size="452px 20px" text="" id="lblVehicle" />
+            <Text profile="fq_mapValue"      position="24px -384px" size="452px 22px" text="" id="valVehicle" />
+
+            <Text profile="fq_mapHint"       position="24px -430px" size="452px 60px" text="" id="hint" />
+        </GuiElement>
+    </GuiElement>
+
+    <GUIProfiles>
+        <Profile name="fq_mapPanel" extends="emptyPanel" with="anchorTopRight pivotTopRight">
+            <position value="0px 0px" />
+            <size value="500px 1080px" />
+        </Profile>
+        <Profile name="fq_mapPanelBg" extends="baseReference" with="anchorStretchingYStretchingX">
+            <imageColor value="$preset_fs25_colorGreyDark_50" />
+        </Profile>
+        <!-- Defined here rather than reused from FieldQueuePDAFrame.xml: profiles registered
+             inline in another GUI file only exist once that file has loaded, and this page must
+             not depend on the order the two are loaded in. -->
+        <Profile name="fq_mapLabel" extends="fs25_textDefault">
+            <textSize value="14px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_colorWhite_50" />
+        </Profile>
+        <Profile name="fq_mapValue" extends="fs25_textDefault">
+            <textSize value="15px" />
+            <textColor value="$preset_fs25_colorMainLight" />
+        </Profile>
+        <Profile name="fq_mapHint" extends="fs25_textDefault">
+            <textSize value="13px" />
+            <textColor value="$preset_colorWhite_50" />
+            <textLineHeightScale value="1.4" />
+            <textMaxNumLines value="3" />
+            <textWrapping value="true" />
+        </Profile>
+    </GUIProfiles>
+</GUI>

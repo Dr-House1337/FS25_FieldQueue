@@ -1810,6 +1810,16 @@ function FieldQueue:toggleDebugCmd()
     print(string.format("[FieldQueue] Verbose logs: %s", FieldQueue.DEBUG and "ON" or "OFF"))
 end
 
+-- Keybind handler for the standalone menu, and the console fallback behind it. Both go through
+-- FieldQueueMenu.show so there is one place that knows whether the menu actually loaded.
+function FieldQueue:onOpenMenuAction()
+    FieldQueueMenu.show()
+end
+
+function FieldQueue:openMapMenuCmd()
+    FieldQueueMenu.show()
+end
+
 function FieldQueue:clearQueueCmd()
     local vehicle = self:getEnteredVehicle()
     if vehicle == nil then
@@ -1943,6 +1953,24 @@ function FieldQueueRegister:loadMap(name)
         g_gui:loadProfiles(Utils.getFilename("gui/guiProfiles.xml", FieldQueue.MOD_DIR))
         -- Saving uses the base-game TextInputDialog (see FieldQueuePDAFrame:onClickSaveQueue);
         -- no custom save dialog needs to be loaded here.
+
+        -- The standalone menu is a screen of its own, loaded after the profiles it may rely on.
+        -- Guarded: a GUI XML that fails to parse would otherwise take the whole mod down with it,
+        -- and everything else in FieldQueue works without this menu.
+        local okMenu, errMenu = pcall(FieldQueueMenu.setupGui)
+        if not okMenu then
+            print("[FieldQueue] ERROR: the FieldQueue menu could not be loaded: " .. tostring(errMenu))
+        end
+    end
+
+    -- Opening the menu is a GLOBAL keybind, not a vehicle one: the map page is most useful when
+    -- planning on foot, which is exactly when vehicle action events do not fire.
+    if InputAction.FQ_MENU ~= nil and g_inputBinding ~= nil then
+        local _, eventId = g_inputBinding:registerActionEvent(InputAction.FQ_MENU, FieldQueue,
+            FieldQueue.onOpenMenuAction, false, true, false, true)
+        if eventId ~= nil then
+            g_inputBinding:setActionEventTextVisibility(eventId, false)
+        end
     end
 
     FieldQueue.vlog("[FieldQueue] Ready!")
@@ -1992,6 +2020,7 @@ end
 addModEventListener(FieldQueueRegister)
 
 addConsoleCommand("fqMenu",     "FieldQueue: open the menu",                        "openMenuCmd",   FieldQueue)
+addConsoleCommand("fqMap",      "FieldQueue: open the standalone map menu",         "openMapMenuCmd", FieldQueue)
 addConsoleCommand("fqDebug",    "FieldQueue: status, markers, courses, jobs",       "debugTest",     FieldQueue)
 addConsoleCommand("fqAddCourse","FieldQueue: save the loaded CP course manually",   "addCourseCmd",  FieldQueue)
 addConsoleCommand("fqAddJob",   "FieldQueue: add a job <AD destination> <course name>", "addJobCmd",  FieldQueue)

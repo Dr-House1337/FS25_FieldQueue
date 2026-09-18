@@ -80,5 +80,12 @@
         <text name="fq_errCpStopped" text="Courseplay gestoppt - Queue abgebrochen"/>
         <text name="fq_errUnloaderNoStart" text="AutoDrive (Abfahrer) konnte nicht starten"/>
         <text name="fq_errFertStall" text="Düngen: weder AutoDrive noch Courseplay aktiv - Queue abgebrochen"/>
+        <text name="input_FQ_MENU" text="Field Queue: Kartenmenü öffnen"/>
+        <text name="fq_mapTitle" text="Field Queue"/>
+        <text name="fq_mapLblField" text="Feld"/>
+        <text name="fq_mapLblMarkers" text="AutoDrive-Ziele"/>
+        <text name="fq_mapLblCourses" text="Gespeicherte Kurse"/>
+        <text name="fq_mapLblVehicle" text="Arbeitsfahrzeug"/>
+        <text name="fq_mapHintPick" text="Ein Feld auf der Karte anklicken, um es auszuwählen."/>
     </texts>
 </l10n>
