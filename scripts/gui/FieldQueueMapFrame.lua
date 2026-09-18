@@ -214,10 +214,20 @@ function FieldQueueMapFrame.diagCmd()
     else
         print("  panel elements         : all bound")
         print("  valField text          : '" .. tostring(page.valField.text) .. "'")
-        print("  panel absPos/absSize   : " ..
-            string.format("%.3f,%.3f  %.3f x %.3f",
-                page.infoPanel.absPosition[1], page.infoPanel.absPosition[2],
-                page.infoPanel.absSize[1], page.infoPanel.absSize[2]))
+        -- Positions are normalized 0..1 with the origin bottom-left, so anything at or below 0,
+        -- or at/above 1, is off screen. That is the check that was missing when the panel was
+        -- populated correctly and still invisible.
+        local function box(el)
+            if el == nil or el.absPosition == nil then return "nil" end
+            return string.format("%.3f,%.3f  %.3f x %.3f",
+                el.absPosition[1], el.absPosition[2],
+                el.absSize ~= nil and el.absSize[1] or -1,
+                el.absSize ~= nil and el.absSize[2] or -1)
+        end
+        print("  panel  absPos/absSize  : " .. box(page.infoPanel))
+        print("  title  absPos/absSize  : " .. box(page.panelTitle))
+        print("  valField absPos/absSize: " .. box(page.valField))
+        print("  (on screen means x and y both within 0..1)")
     end
 end
 
