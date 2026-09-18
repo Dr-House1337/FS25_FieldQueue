@@ -110,6 +110,11 @@ function FieldQueueSpec:onDelete()
     if FieldQueue.queues ~= nil then
         FieldQueue.queues[self] = nil
     end
+    -- Client-side menu-selection memory (set in FieldQueuePDAFrame:onFrameClose) is keyed by this
+    -- vehicle object too -- clean it so a sold vehicle's table isn't pinned for the session.
+    if FieldQueue.menuJobSel ~= nil then
+        FieldQueue.menuJobSel[self] = nil
+    end
 end
 
 -- Persist the vehicle's queue (jobs + progress) into the savegame. Called automatically by

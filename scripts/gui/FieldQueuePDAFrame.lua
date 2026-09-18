@@ -850,8 +850,16 @@ function FieldQueuePDAFrame:refreshJobList()
                     end
                     label = string.format("[%d] %s  ->  %s%s%s",
                         i, destLabel, job.cpCourseName, revTag, retTag)
-                    if not adOk or not courseOk then
+                    if not adOk then
                         label = label .. "  [MISSING]"
+                    elseif not courseOk then
+                        -- CP course files live per-machine, so this check only sees the LOCAL disk. In
+                        -- MP another player's perfectly valid course would read as missing here (the
+                        -- server loads it via that player's client at start) -> soften to a hint. In SP
+                        -- the local disk is authoritative, so keep the hard flag.
+                        local isMp = g_currentMission.missionDynamicInfo ~= nil
+                                     and g_currentMission.missionDynamicInfo.isMultiplayer
+                        label = label .. (isMp and "  [COURSE?]" or "  [MISSING]")
                     end
                 end
                 table.insert(self.jobItems, label)

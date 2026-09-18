@@ -85,22 +85,45 @@ local function setReverseDriving(vehicle, state)
     end
 end
 
+-- Consumable tanks (fuel/DEF/air/battery/gas) must not count toward the cargo fill ratio: a full
+-- diesel tank on an otherwise-empty rig would nudge the ratio past FINAL_UNLOAD_MIN_FILL and
+-- trigger a pointless dump run. Resolved lazily so a missing fill type on exotic maps is harmless.
+local excludedFillTypes = nil
+local function isCargoFillUnit(unit)
+    if excludedFillTypes == nil then
+        excludedFillTypes = {}
+        for _, name in ipairs({ "DIESEL", "DEF", "AIR", "ELECTRICCHARGE", "METHANE" }) do
+            local idx = g_fillTypeManager:getFillTypeIndexByName(name)
+            if idx ~= nil then excludedFillTypes[idx] = true end
+        end
+    end
+    return unit.fillType == nil or not excludedFillTypes[unit.fillType]
+end
+
+-- Cargo fill ratio over the WHOLE rig: recurses through attachments-of-attachments (tractor ->
+-- dolly -> trailer is the standard forage/unloader setup; one-level scanning read such a trailer
+-- as 0 and skipped the final dump).
 local function getVehicleFillRatio(vehicle)
     local totalCap, totalFill = 0, 0
-    local function checkFillUnits(v)
+    local visited = {}
+    local function scan(v)
+        if v == nil or visited[v] then return end
+        visited[v] = true
         if v.getFillUnits ~= nil then
             for _, unit in ipairs(v:getFillUnits()) do
-                totalCap  = totalCap  + (unit.capacity  or 0)
-                totalFill = totalFill + (unit.fillLevel or 0)
+                if isCargoFillUnit(unit) then
+                    totalCap  = totalCap  + (unit.capacity  or 0)
+                    totalFill = totalFill + (unit.fillLevel or 0)
+                end
+            end
+        end
+        if v.getAttachedImplements ~= nil then
+            for _, impl in ipairs(v:getAttachedImplements()) do
+                if impl.object ~= nil then scan(impl.object) end
             end
         end
     end
-    checkFillUnits(vehicle)
-    if vehicle.getAttachedImplements ~= nil then
-        for _, impl in ipairs(vehicle:getAttachedImplements()) do
-            if impl.object ~= nil then checkFillUnits(impl.object) end
-        end
-    end
+    scan(vehicle)
     if totalCap == 0 then return 0 end
     return totalFill / totalCap
 end
@@ -187,9 +210,25 @@ end
 -- carries AD's environment, so getfenv on one hands us AD's globals. Cached after the first
 -- successful lookup. Returns nil if anything's missing (caller then falls back).
 local adEnvCache = nil
+-- One-shot warning (plain print, NOT verbose-gated): if this bridge dies -- GIANTS nils getfenv in a
+-- patch, or an AD update renames a task class -- everything degrades silently (stale marker lists on
+-- dedicated servers, wait points not resolving, plain exit legs). A single log line names the cause
+-- so a user's log is diagnosable instead of just "unloaders behave oddly".
+local warnedAdEnvBroken = false
+local function warnAdEnvBroken(reason)
+    if warnedAdEnvBroken then return end
+    warnedAdEnvBroken = true
+    print("[FieldQueue] WARNING: live AutoDrive bridge unavailable (" .. reason .. "). " ..
+        "Falling back to AutoDrive's config file: markers created this session may not resolve " ..
+        "on a dedicated server, and field-exit legs use plain routing.")
+end
 local function getAdEnv(vehicle)
     if adEnvCache ~= nil then return adEnvCache end
-    if getfenv == nil or vehicle == nil or vehicle.ad == nil or vehicle.ad.taskModule == nil then
+    if vehicle == nil or vehicle.ad == nil or vehicle.ad.taskModule == nil then
+        return nil   -- normal transient state (no vehicle yet); not a bridge failure
+    end
+    if getfenv == nil then
+        warnAdEnvBroken("getfenv removed by the engine")
         return nil
     end
     local fn = vehicle.ad.taskModule.addTask
@@ -201,6 +240,7 @@ local function getAdEnv(vehicle)
             and env.AutoDrive ~= nil then
         adEnvCache = env
     else
+        warnAdEnvBroken("AutoDrive environment validation failed -- AD update renamed internals?")
         dbg("getAdEnv fehlgeschlagen: getfenv ok=%s, env=%s, ExitFieldTask=%s, DriveToDestinationTask=%s, StopAndDisableADTask=%s, ADGraphManager=%s, AutoDrive=%s",
             tostring(ok), type(env),
             tostring(type(env) == "table" and env.ExitFieldTask ~= nil),
@@ -547,7 +587,50 @@ function FieldQueue:saveQueueToFile(vehicle, queueName)
         dir = dir .. "/" .. parts[i]
         createFolder(dir)
     end
-    local fullPath = dir .. "/" .. parts[#parts] .. ".xml"
+
+    -- The sanitization above is lossy ("Mähen" and "Möhen" both become "M__hen"), so different queue
+    -- names can map to the same file -- overwriting would silently destroy the other queue. Slot
+    -- selection, in order of preference:
+    --   1. the slot that ALREADY stores this name (exact #name match, or a legacy no-#name file
+    --      whose filename-derived display name -- how loadSavedQueues lists it -- equals it). A
+    --      re-save must update in place; taking a merely-free slot instead would leave two live
+    --      files holding the same name, and load/delete would then hit whichever one scans last.
+    --   2. otherwise the first FREE slot: nonexistent, tombstoned (deleteSavedQueue leaves deleted
+    --      markers -- no file-delete API), or unreadable.
+    -- The scan stops at the first nonexistent file: slots are allocated sequentially and tombstones
+    -- remain as files, so nothing can exist past that point.
+    local fileBaseName = parts[#parts]
+    local legacyPrefix = table.concat(parts, "/", 1, #parts - 1)
+    local function inspectSlot(path, fileBase)
+        if not fileExists(path) then return "missing" end
+        local check = loadXMLFile("FQ_CheckQueue", path)
+        if check == nil or check == 0 then return "free" end   -- unreadable -> reusable
+        local storedName = getXMLString(check, "FieldQueue#name")
+        local deleted    = getXMLBool(check, "FieldQueue#deleted")
+        delete(check)
+        if deleted == true then return "free" end
+        if storedName == nil or storedName == "" then
+            -- Legacy file without #name: loadSavedQueues lists it under its filename-derived name,
+            -- so it is a live queue -- only OUR slot when that derived name is what's being saved.
+            storedName = (legacyPrefix ~= "") and (legacyPrefix .. "/" .. fileBase) or fileBase
+        end
+        return (storedName == queueName) and "ours" or "taken"
+    end
+    local fullPath, firstFree = nil, nil
+    for s = 1, 99 do
+        local fileBase  = (s == 1) and fileBaseName or (fileBaseName .. "_" .. s)
+        local candidate = dir .. "/" .. fileBase .. ".xml"
+        local state = inspectSlot(candidate, fileBase)
+        if state == "ours" then
+            fullPath = candidate   -- in-place update of this queue's existing slot
+            break
+        end
+        if state ~= "taken" and firstFree == nil then firstFree = candidate end
+        if state == "missing" then break end   -- nothing can exist past the first gap
+    end
+    -- All 99 taken by other names: give up disambiguating and overwrite the base slot (was the
+    -- pre-guard behavior; practically unreachable).
+    fullPath = fullPath or firstFree or (dir .. "/" .. fileBaseName .. ".xml")
 
     local xmlFile = createXMLFile("FQ_SaveQueue", fullPath, "FieldQueue")
     if xmlFile == nil or xmlFile == 0 then
@@ -710,9 +793,11 @@ function FieldQueue:addJob(vehicle, adTargetName, cpCourseName, adReturnName, ad
     end
     local reverseOnField = vehicle.spec_reverseDriving ~= nil
         and vehicle.spec_reverseDriving.isReverseDriving == true
+    -- Normalize here (the single choke point feeding job tables): a nil adTargetName/cpCourseName
+    -- would crash streamWriteString when FQQueueUpdateEvent serializes the queue.
     table.insert(queue.jobs, {
-        adTargetName   = adTargetName,
-        cpCourseName   = cpCourseName,
+        adTargetName   = adTargetName or "",
+        cpCourseName   = cpCourseName or "",
         reverseOnField = reverseOnField,
         adReturnName   = adReturnName or "",
         adMode         = adMode or 1,
@@ -723,7 +808,7 @@ function FieldQueue:addJob(vehicle, adTargetName, cpCourseName, adReturnName, ad
     -- Editing the recipe invalidates any restored progress -> next Start runs fresh, not a resume.
     queue.resumable = false
     FieldQueue.vlog(string.format("[FieldQueue] Job added: AD=%s, mode=%d, CP=%s, return=%s, fillType=%s, reverse=%s",
-        adTargetName, adMode or 1, cpCourseName, adReturnName or "-", (fillTypeName ~= nil and fillTypeName ~= "") and fillTypeName or "-", tostring(reverseOnField)))
+        adTargetName or "-", adMode or 1, cpCourseName or "-", adReturnName or "-", (fillTypeName ~= nil and fillTypeName ~= "") and fillTypeName or "-", tostring(reverseOnField)))
     self:broadcastQueueState(vehicle)
 end
 
@@ -1867,11 +1952,20 @@ end
 
 local FQ_SPEC_NAME = g_currentModName .. ".FieldQueueSpec"
 
+-- Register only on types that can actually be driven by a player/AI (drivable + enterable +
+-- motorized, the same filter AutoDrive uses) instead of every vehicle type -- pallets, bales
+-- and other non-drivables don't need our listeners or the keybind registration. IMPORTANT:
+-- filter only on BASE-GAME spec names; this hook is prepended to TypeManager.validateTypes and
+-- may run before CP/AD add their specs, so filtering on e.g. "cpAIWorker" would be load-order
+-- fragile. Falls back to registering (old behavior) if the type table shape ever changes.
 local function registerToVehicleTypes(typeManager)
     if typeManager.typeName ~= "vehicle" then return end
     for vehicleType, typeDef in pairs(typeManager.types) do
         if typeDef ~= nil and vehicleType ~= "horse" then
-            if typeDef.specializationsByName[FQ_SPEC_NAME] == nil then
+            local byName   = typeDef.specializationsByName
+            local drivable = byName == nil   -- unknown shape -> keep old include-everything behavior
+                or (byName["drivable"] ~= nil and byName["enterable"] ~= nil and byName["motorized"] ~= nil)
+            if drivable and (byName == nil or byName[FQ_SPEC_NAME] == nil) then
                 g_vehicleTypeManager:addSpecialization(vehicleType, FQ_SPEC_NAME)
             end
         end

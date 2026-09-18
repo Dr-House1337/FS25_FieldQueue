@@ -19,8 +19,8 @@ end
 function FQAddJobEvent.new(vehicle, adName, cpName, adReturnName, adMode, adSecondName, fillTypeName, adWaitName)
     local self = FQAddJobEvent.emptyNew()
     self.vehicle      = vehicle
-    self.adName       = adName
-    self.cpName       = cpName
+    self.adName       = adName or ""   -- streamWriteString(nil) errors hard mid-serialization
+    self.cpName       = cpName or ""
     self.adReturnName = adReturnName or ""
     self.adMode       = adMode or 1
     self.adSecondName = adSecondName or ""
@@ -364,8 +364,8 @@ function FQQueueUpdateEvent:writeStream(streamId, connection)
     if q == nil then return end
     streamWriteInt32(streamId, #q.jobs)
     for _, job in ipairs(q.jobs) do
-        streamWriteString(streamId, job.adTargetName)
-        streamWriteString(streamId, job.cpCourseName)
+        streamWriteString(streamId, job.adTargetName or "")   -- nil would abort MP serialization
+        streamWriteString(streamId, job.cpCourseName or "")
         streamWriteBool(streamId,   job.reverseOnField == true)
         streamWriteString(streamId, job.adReturnName or "")
         streamWriteUInt8(streamId,  job.adMode or 1)

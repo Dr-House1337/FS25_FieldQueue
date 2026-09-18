@@ -14,11 +14,12 @@ The interface is available in **English and German** (Deutsch).
 ## Features
 
 - Queue any number of jobs. Each job = an **AutoDrive destination** + a **Courseplay course**.
-- Four job modes:
+- Five job modes:
   - **Fieldwork** – CP works the field, AD drives there (and optionally back).
   - **Forage Wagon** – CP and AD cooperate to unload a full wagon mid-field and continue.
   - **Fertilize** – refill at a fill point, AD to the field, CP spreads, repeat until done.
   - **Combine Unloader** – an AD-driven unloader waits at a wait point, then serves the harvester (and dumps when full) once it starts cutting; one unloader per job.
+  - **Supplier** – an AD-driven hauler shuttles a fill type from a source to a field you work manually; advance it field-to-field with a hotkey.
 - Filter AD destinations by group and CP courses by folder.
 - Name, **save, load and delete** queues (stored per savegame).
 - Integrated directly into the in-game menu — no extra window.
@@ -39,11 +40,15 @@ The interface is available in **English and German** (Deutsch).
 4. Repeat for as many fields as you like; reorder the selected job with **Page Up / Page Down**.
 5. Press **Start**. The vehicle drives to each field, works it, and moves on to the next.
 
-### Keybind
+### Keybinds
 
-- **Continue queue (CP running)** — default **Left Alt + C**, rebindable under
-  *Options → Controls*. Use it to hand a manually-started Courseplay job back to the queue
-  (continues from the selected job once CP finishes).
+All rebindable under *Options → Controls*.
+
+- **Continue queue (CP running)** — default **Left Alt + C**. Hand a manually-started Courseplay job
+  back to the queue (continues from the selected job once CP finishes).
+- **Supplier → next field** — default **Left Alt + N**. Sends every supplier paired to your current
+  AD target on to its next field (see *Supplier* below).
+- **Supplier return / end** — default **Left Alt + B**. Sends those suppliers to their return marker.
 
 ### Saved queues
 
@@ -73,6 +78,25 @@ For **two unloaders** on one harvester, enable AutoDrive's *"call next unloader 
 spare is brought in before the active one is full — AutoDrive handles the hand-off and parks the spare
 on the field. Put the field's AD destination on a **cleared entry/headland** so the spare waits on cut
 ground rather than in standing crop.
+
+### Supplier
+
+A support vehicle (e.g. a slurry tanker) shuttles material from a **source** to a **field** while you
+drive the worker (the spreader) **manually** — AutoDrive does the hauling, you do the field work.
+
+1. **In the supplier** (the hauling vehicle): pick **Supplier** mode and add a job per field — set the
+   **AD destination** to the delivery field (this is the **pairing key**), a **fill type** (what to load
+   at the source), the **source** (pickup point), and an optional **return**. Press **Start**; it shuttles
+   source → field via AutoDrive's *PickupAndDeliver* and keeps the field supplied on its own.
+2. **In the worker:** set the worker's **AutoDrive target** to the field you're working — the supplier
+   delivering there is now paired to you. Drive the field manually and refill from the supplier.
+3. **Move on:** when a field is done, the two hotkeys (pressed *in the worker*) drive the supply:
+   - **Supplier → next field** (**Left Alt + N**) — sends every supplier paired to your current target
+     on to its next field, and moves your own AD target along with it.
+   - **Supplier return / end** (**Left Alt + B**) — sends those suppliers to their return marker.
+
+One supplier can cover several fields (one job each); multiple suppliers delivering to the same field
+all advance together. Pairing is by AutoDrive target, so it works wherever the supplier currently is.
 
 ## Multiplayer / dedicated servers
 

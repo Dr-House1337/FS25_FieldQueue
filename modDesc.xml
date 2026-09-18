@@ -20,6 +20,7 @@ JOB MODES:
 - Forage Wagon — unload a full wagon mid-field and keep going
 - Fertilize — refill, drive out, spread, repeat until done
 - Combine Unloader — follow the harvester across fields
+- Supplier — an AutoDrive hauler keeps a manually-driven worker supplied, advanced field-to-field with a hotkey
 
 FEATURES:
 - Filter AutoDrive destinations by group and Courseplay courses by folder
@@ -43,6 +44,7 @@ JOB-MODI:
 - Ladewagen — vollen Ladewagen mitten im Feld entladen und weitermachen
 - Düngen — befüllen, rausfahren, ausbringen, wiederholen
 - Abfahrer — dem Drescher/Häcksler über die Felder folgen
+- Zubringer — ein AutoDrive-Fahrzeug versorgt ein manuell gefahrenes Arbeitsfahrzeug, per Taste von Feld zu Feld
 
 FUNKTIONEN:
 - AutoDrive-Ziele nach Gruppe und Courseplay-Kurse nach Ordner filtern
