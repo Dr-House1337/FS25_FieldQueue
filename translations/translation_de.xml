@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<l10n>
+    <texts>
+        <text name="fq_labelAdGroup" text="AD-Gruppe"/>
+        <text name="fq_labelAdDest" text="AD-Ziel"/>
+        <text name="fq_labelAdUnload" text="AD-Entladepunkt (optional)"/>
+        <text name="fq_labelAdReturn" text="Rückfahrt (optional)"/>
+        <text name="fq_labelWaitMarker" text="Abfahrer-Warteplatz (optional)"/>
+        <text name="fq_labelFillup" text="Befüllpunkt"/>
+        <text name="fq_labelFillType" text="Fülltyp"/>
+        <text name="fq_labelDump" text="Abladen"/>
+        <text name="fq_labelSupplySource" text="Quelle (Abholen)"/>
+        <text name="fq_labelCpFolder" text="CP-Ordner"/>
+        <text name="fq_labelCpCourse" text="CP-Kurs"/>
+        <text name="fq_labelCurrentQueue" text="Aktuelle Queue"/>
+        <text name="fq_labelName" text="Name:"/>
+        <text name="fq_labelSavedQueues" text="Gespeicherte Queues"/>
+        <text name="fq_btnAddJob" text="Job hinzufügen"/>
+        <text name="fq_btnDeleteJob" text="Job löschen"/>
+        <text name="fq_btnMoveUp" text="Hoch"/>
+        <text name="fq_btnMoveDown" text="Runter"/>
+        <text name="fq_btnSave" text="Speichern"/>
+        <text name="fq_btnLoadQueue" text="Laden"/>
+        <text name="fq_btnStart" text="Start"/>
+        <text name="fq_btnContinue" text="Ab gewähltem Job fortsetzen (CP läuft)"/>
+        <text name="fq_btnStop" text="Stop"/>
+        <text name="fq_btnDeleteSaved" text="Löschen"/>
+        <text name="fq_filterAll" text="(Alle)"/>
+        <text name="fq_tabJob" text="Job erstellen"/>
+        <text name="fq_tabQueue" text="Gespeicherte Queues"/>
+        <text name="fq_modeSimple" text="Feldarbeit"/>
+        <text name="fq_modeLadewagen" text="Ladewagen"/>
+        <text name="fq_modeDuengen" text="Düngen"/>
+        <text name="fq_modeUnloader" text="Abfahrer"/>
+        <text name="fq_modeSupplier" text="Zubringer"/>
+        <text name="fq_dlgSaveTitle" text="Queue speichern"/>
+        <text name="fq_btnAbort" text="Abbrechen"/>
+        <text name="fq_notifJobAdded" text="Job hinzugefügt: %s -&gt; %s"/>
+        <text name="fq_notifDuengenIncomplete" text="Düngen-Modus braucht Befüllpunkt und Fülltyp!"/>
+        <text name="fq_notifUnloaderIncomplete" text="Abfahrer-Modus braucht einen Abladepunkt!"/>
+        <text name="fq_notifUnloaderSingleJob" text="Abfahrer: nur ein Job (bedient einen Häcksler)"/>
+        <text name="fq_notifSupplyIncomplete" text="Zubringer-Modus braucht Quelle, Fülltyp und Lieferfeld!"/>
+        <text name="fq_notifSupplyAdvanced" text="Zubringer: %d zum nächsten Feld geschickt"/>
+        <text name="fq_notifSupplyEnded" text="Zubringer: %d auf Rückfahrt"/>
+        <text name="fq_notifSupplyNone" text="Kein Zubringer-Fahrzeug für dieses Feldziel"/>
+        <text name="fq_notifSupplyNoTarget" text="Zuerst das AutoDrive-Ziel dieses Fahrzeugs auf das Feld setzen"/>
+        <text name="fq_notifContinueNoCp" text="Erst Courseplay starten, dann Queue fortsetzen."/>
+        <text name="fq_notifQueueSaved" text="Queue gespeichert: '%s'"/>
+        <text name="fq_notifQueueLoaded" text="Queue '%s' geladen!"/>
+        <text name="fq_confirmDeleteSaved" text="Gespeicherte Queue '%s' löschen?"/>
+        <text name="fq_notifQueueDeleted" text="Queue '%s' gelöscht!"/>
+        <text name="fq_statusIdle" text="Bereit"/>
+        <text name="fq_statusRunning" text="Läuft: Job %d/%d (%s)"/>
+        <text name="fq_statusResumable" text="Fortsetzen: Job %d/%d (Start drücken)"/>
+        <text name="fq_phaseIdle" text="Bereit"/>
+        <text name="fq_phaseDriving" text="Fahre zum Feld"/>
+        <text name="fq_phaseWorking" text="Arbeitet"/>
+        <text name="fq_phaseCycle" text="Feldzyklus"/>
+        <text name="fq_phaseFertilize" text="Düngen"/>
+        <text name="fq_phaseUnloader" text="Häcksler abfahren"/>
+        <text name="fq_phaseSupply" text="Zubringer"/>
+        <text name="fq_phaseReturning" text="Rückfahrt"/>
+        <text name="fq_phaseError" text="Fehler"/>
+        <text name="fq_phaseFinished" text="Fertig"/>
+        <text name="input_FQ_CONTINUE" text="FieldQueue: Queue fortsetzen (CP läuft)"/>
+        <text name="input_FQ_SUPPLY_NEXT" text="FieldQueue: Zubringer zum nächsten Feld"/>
+        <text name="input_FQ_SUPPLY_END" text="FieldQueue: Zubringer Rückfahrt / Ende"/>
+        <text name="fq_notifAllJobsDone" text="Alle Jobs abgeschlossen!"/>
+        <text name="fq_errNoJobs" text="Keine Jobs in der Queue!"/>
+        <text name="fq_errAlreadyRunning" text="Queue läuft bereits!"/>
+        <text name="fq_errNoAutoDrive" text="AutoDrive ist auf diesem Fahrzeug nicht verfügbar!"/>
+        <text name="fq_errInvalidResume" text="Ungültiger Job für Fortsetzen!"/>
+        <text name="fq_errAdDestNotFound" text="AD-Ziel '%s' nicht gefunden!"/>
+        <text name="fq_errAdStopped" text="AutoDrive gestoppt - Queue abgebrochen"/>
+        <text name="fq_errAdStoppedFert" text="AutoDrive gestoppt (Düngen) - Queue abgebrochen"/>
+        <text name="fq_errAdStoppedUnloader" text="AutoDrive gestoppt (Abfahrer) - Queue abgebrochen"/>
+        <text name="fq_errAdStoppedSupply" text="AutoDrive gestoppt (Zubringer) - Queue abgebrochen"/>
+        <text name="fq_errAdUnreachable" text="AutoDrive konnte Ziel nicht erreichen"/>
+        <text name="fq_errCpNoStart" text="Courseplay konnte nicht starten"/>
+        <text name="fq_errCpStopped" text="Courseplay gestoppt - Queue abgebrochen"/>
+        <text name="fq_errUnloaderNoStart" text="AutoDrive (Abfahrer) konnte nicht starten"/>
+        <text name="fq_errFertStall" text="Düngen: weder AutoDrive noch Courseplay aktiv - Queue abgebrochen"/>
+    </texts>
+</l10n>

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<l10n>
+    <texts>
+        <text name="fq_labelAdGroup" text="AD Group"/>
+        <text name="fq_labelAdDest" text="AD Destination"/>
+        <text name="fq_labelAdUnload" text="AD Unload (optional)"/>
+        <text name="fq_labelAdReturn" text="Return To (optional)"/>
+        <text name="fq_labelWaitMarker" text="Unloader Wait (optional)"/>
+        <text name="fq_labelFillup" text="Fillup Point"/>
+        <text name="fq_labelFillType" text="Fill Type"/>
+        <text name="fq_labelDump" text="Unload To"/>
+        <text name="fq_labelSupplySource" text="Source (pickup)"/>
+        <text name="fq_labelCpFolder" text="CP Folder"/>
+        <text name="fq_labelCpCourse" text="CP Course"/>
+        <text name="fq_labelCurrentQueue" text="Current Queue"/>
+        <text name="fq_labelName" text="Name:"/>
+        <text name="fq_labelSavedQueues" text="Saved Queues"/>
+        <text name="fq_btnAddJob" text="Add Job"/>
+        <text name="fq_btnDeleteJob" text="Delete Job"/>
+        <text name="fq_btnMoveUp" text="Up"/>
+        <text name="fq_btnMoveDown" text="Down"/>
+        <text name="fq_btnSave" text="Save"/>
+        <text name="fq_btnLoadQueue" text="Load"/>
+        <text name="fq_btnStart" text="Start"/>
+        <text name="fq_btnContinue" text="Continue from selected job (CP running)"/>
+        <text name="fq_btnStop" text="Stop"/>
+        <text name="fq_btnDeleteSaved" text="Delete Saved"/>
+        <text name="fq_filterAll" text="(All)"/>
+        <text name="fq_tabJob" text="Add Job"/>
+        <text name="fq_tabQueue" text="Saved Queues"/>
+        <text name="fq_modeSimple" text="Fieldwork"/>
+        <text name="fq_modeLadewagen" text="Forage Wagon"/>
+        <text name="fq_modeDuengen" text="Fertilize"/>
+        <text name="fq_modeUnloader" text="Combine Unloader"/>
+        <text name="fq_modeSupplier" text="Supplier"/>
+        <text name="fq_dlgSaveTitle" text="Save Queue"/>
+        <text name="fq_btnAbort" text="Cancel"/>
+        <text name="fq_notifJobAdded" text="Job added: %s -&gt; %s"/>
+        <text name="fq_notifDuengenIncomplete" text="Fertilize mode needs a fillup point and a fill type!"/>
+        <text name="fq_notifUnloaderIncomplete" text="Combine Unloader mode needs an unload point!"/>
+        <text name="fq_notifUnloaderSingleJob" text="Combine Unloader: single job (serves one harvester)"/>
+        <text name="fq_notifSupplyIncomplete" text="Supplier mode needs a source, fill type and delivery field!"/>
+        <text name="fq_notifSupplyAdvanced" text="Supplier: %d sent to the next field"/>
+        <text name="fq_notifSupplyEnded" text="Supplier: %d returning"/>
+        <text name="fq_notifSupplyNone" text="No supplier paired to this field target"/>
+        <text name="fq_notifSupplyNoTarget" text="Set this vehicle's AutoDrive target to the field first"/>
+        <text name="fq_notifContinueNoCp" text="Start Courseplay first, then continue the queue."/>
+        <text name="fq_notifQueueSaved" text="Queue saved as '%s'"/>
+        <text name="fq_notifQueueLoaded" text="Queue '%s' loaded!"/>
+        <text name="fq_confirmDeleteSaved" text="Delete saved queue '%s'?"/>
+        <text name="fq_notifQueueDeleted" text="Queue '%s' deleted!"/>
+        <text name="fq_statusIdle" text="Idle"/>
+        <text name="fq_statusRunning" text="Running: Job %d/%d (%s)"/>
+        <text name="fq_statusResumable" text="Resume: Job %d/%d (press Start)"/>
+        <text name="fq_phaseIdle" text="Idle"/>
+        <text name="fq_phaseDriving" text="Driving to field"/>
+        <text name="fq_phaseWorking" text="Working"/>
+        <text name="fq_phaseCycle" text="Field cycle"/>
+        <text name="fq_phaseFertilize" text="Fertilizing"/>
+        <text name="fq_phaseUnloader" text="Unloading harvester"/>
+        <text name="fq_phaseSupply" text="Supplying"/>
+        <text name="fq_phaseReturning" text="Returning"/>
+        <text name="fq_phaseError" text="Error"/>
+        <text name="fq_phaseFinished" text="Finished"/>
+        <text name="input_FQ_CONTINUE" text="FieldQueue: Continue queue (CP running)"/>
+        <text name="input_FQ_SUPPLY_NEXT" text="FieldQueue: Supplier to next field"/>
+        <text name="input_FQ_SUPPLY_END" text="FieldQueue: Supplier return / end"/>
+        <text name="fq_notifAllJobsDone" text="All jobs completed!"/>
+        <text name="fq_errNoJobs" text="No jobs in the queue!"/>
+        <text name="fq_errAlreadyRunning" text="Queue is already running!"/>
+        <text name="fq_errNoAutoDrive" text="AutoDrive is not available on this vehicle!"/>
+        <text name="fq_errInvalidResume" text="Invalid job to resume!"/>
+        <text name="fq_errAdDestNotFound" text="AD destination '%s' not found!"/>
+        <text name="fq_errAdStopped" text="AutoDrive stopped - queue aborted"/>
+        <text name="fq_errAdStoppedFert" text="AutoDrive stopped (fertilize) - queue aborted"/>
+        <text name="fq_errAdStoppedUnloader" text="AutoDrive stopped (unloader) - queue aborted"/>
+        <text name="fq_errAdStoppedSupply" text="AutoDrive stopped (supplier) - queue aborted"/>
+        <text name="fq_errAdUnreachable" text="AutoDrive could not reach the destination"/>
+        <text name="fq_errCpNoStart" text="Courseplay could not start"/>
+        <text name="fq_errCpStopped" text="Courseplay stopped - queue aborted"/>
+        <text name="fq_errUnloaderNoStart" text="AutoDrive (unloader) could not start"/>
+        <text name="fq_errFertStall" text="Fertilize: neither AutoDrive nor Courseplay active - queue aborted"/>
+    </texts>
+</l10n>

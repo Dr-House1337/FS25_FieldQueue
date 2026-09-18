@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+<GUIProfiles>
+    <Profile name="fq_hBox" extends="emptyPanel" with="anchorTopCenter">
+        <flowDirection value="horizontal"/>
+        <alignmentX value="center"/>
+        <alignmentY value="middle"/>
+        <elementSpacing value="20px"/>
+    </Profile>
+
+    <Profile name="fq_list" extends="emptyPanel" with="anchorStretchingYStretchingX pivotTopLeft">
+    </Profile>
+
+    <Profile name="fq_listItem" extends="baseReference" with="anchorTopStretchingX alternating">
+        <height value="32px"/>
+        <imageColor value="$preset_fs25_colorGrey"/>
+        <imageSelectedColor value="$preset_fs25_colorMainHighlight"/>
+        <alternateBackgroundColor value="$preset_fs25_colorGreyDark_50"/>
+    </Profile>
+
+    <Profile name="fq_listItemText" extends="fs25_textDarkHighlight" with="anchorStretchingYLeft">
+        <textBold value="true"/>
+        <textOffset value="10px 0px"/>
+        <absoluteSizeOffset value="30px 0px"/>
+    </Profile>
+
+    <Profile name="fq_sliderBox" extends="fs25_listSliderBox" with="anchorTopRight">
+    </Profile>
+
+    <Profile name="fq_slider" extends="fs25_listSlider">
+    </Profile>
+
+    <!-- Buttons identical to the base game's, but with the keyboard key-glyph (↵ / LEER) hidden,
+         so action rows read as clean text labels instead of glyph-cluttered buttons. -->
+    <Profile name="fq_btnOk" extends="buttonOK">
+        <hideKeyboardGlyph value="true"/>
+        <fitToContent value="false"/>
+    </Profile>
+    <Profile name="fq_btnActivate" extends="buttonActivate">
+        <hideKeyboardGlyph value="true"/>
+        <fitToContent value="false"/>
+    </Profile>
+
+    <!-- Gray fill that stretches to its button, so glyph-free action buttons actually look like
+         buttons at rest (the base style only draws its frame on hover). Lights up on hover/press.
+         Added as a "background" child; the button's text renders on top of it. -->
+    <Profile name="fq_btnBg" extends="baseReference" with="anchorStretchingYStretchingX">
+        <imageColor value="$preset_fs25_colorGrey"/>
+        <imageFocusedColor value="$preset_fs25_colorMainHighlight"/>
+        <imageHighlightedColor value="$preset_fs25_colorMainHighlight"/>
+        <imagePressedColor value="$preset_fs25_colorMainHighlight"/>
+    </Profile>
+
+</GUIProfiles>

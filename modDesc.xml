@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<modDesc descVersion="108">
+    <author>DrHouse</author>
+    <version>1.0.0.0</version>
+    <title>
+        <en>Field Queue</en>
+        <de>Feld Warteschlange</de>
+    </title>
+    <description>
+        <en><![CDATA[Field Queue chains field jobs into a list that runs back-to-back, fully automatic, by combining Courseplay (field work) and AutoDrive (driving between fields). Set it up once, press Start, and walk away.
+
+HOW IT WORKS:
+- Pick an AutoDrive destination and a Courseplay course
+- Choose a job mode (see below)
+- Add the job to the queue — repeat for as many fields as you like
+- Press Start
+
+JOB MODES:
+- Fieldwork — drive to the field, work it, move on
+- Forage Wagon — unload a full wagon mid-field and keep going
+- Fertilize — refill, drive out, spread, repeat until done
+- Combine Unloader — follow the harvester across fields
+
+FEATURES:
+- Filter AutoDrive destinations by group and Courseplay courses by folder
+- Name, save, load and delete queues
+- Continue a manually started Courseplay job from the queue (rebindable key)
+- Integrated into the in-game menu
+- Multiplayer / dedicated-server support
+
+REQUIREMENTS:
+Courseplay and AutoDrive must be installed and configured.]]></en>
+        <de><![CDATA[Field Queue reiht Feldaufgaben zu einer Liste, die vollautomatisch nacheinander abgearbeitet wird — durch die Kombination von Courseplay (Feldarbeit) und AutoDrive (Fahrt zwischen den Feldern). Einmal einrichten, Start drücken, zurücklehnen.
+
+SO FUNKTIONIERT ES:
+- AutoDrive-Ziel und Courseplay-Kurs auswählen
+- Job-Modus wählen (siehe unten)
+- Job zur Warteschlange hinzufügen — beliebig viele Felder kombinieren
+- Start drücken
+
+JOB-MODI:
+- Feldarbeit — zum Feld fahren, arbeiten, weiter zum nächsten
+- Ladewagen — vollen Ladewagen mitten im Feld entladen und weitermachen
+- Düngen — befüllen, rausfahren, ausbringen, wiederholen
+- Abfahrer — dem Drescher/Häcksler über die Felder folgen
+
+FUNKTIONEN:
+- AutoDrive-Ziele nach Gruppe und Courseplay-Kurse nach Ordner filtern
+- Warteschlangen benennen, speichern, laden und löschen
+- Manuell gestarteten Courseplay-Job aus der Warteschlange fortsetzen (Taste frei belegbar)
+- Direkt ins Spiel-Menü integriert
+- Multiplayer- / Dedicated-Server-Unterstützung
+
+VORAUSSETZUNGEN:
+Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
+    </description>
+
+    <iconFilename>icon_FieldQueue.dds</iconFilename>
+
+    <multiplayer supported="true"/>
+
+    <l10n filenamePrefix="translations/translation"/>
+
+    <actions>
+        <action name="FQ_CONTINUE" axisType="HALF" />
+        <action name="FQ_SUPPLY_NEXT" axisType="HALF" />
+        <action name="FQ_SUPPLY_END" axisType="HALF" />
+    </actions>
+
+    <inputBinding>
+        <actionBinding action="FQ_CONTINUE">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_c" />
+        </actionBinding>
+        <actionBinding action="FQ_SUPPLY_NEXT">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_n" />
+        </actionBinding>
+        <actionBinding action="FQ_SUPPLY_END">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_b" />
+        </actionBinding>
+    </inputBinding>
+
+    <dependencies>
+        <dependency>FS25_AutoDrive</dependency>
+        <dependency>FS25_Courseplay</dependency>
+    </dependencies>
+
+    <extraSourceFiles>
+        <sourceFile filename="scripts/gui/FieldQueuePDAFrame.lua"/>
+        <sourceFile filename="scripts/FieldQueueSpec.lua"/>
+        <sourceFile filename="scripts/FieldQueue.lua"/>
+        <sourceFile filename="scripts/network/FQEvents.lua"/>
+    </extraSourceFiles>
+</modDesc>
