@@ -53,6 +53,12 @@ function FieldQueueMapFrame:onFrameOpen()
     -- cannot convert a screen position into world coordinates at all, so onClickMap never fires --
     -- which is exactly how this page first behaved: a map that drew correctly and ignored every
     -- click. setDisabled/registerActionEvents are what actually arm the cursor.
+    if self.ingameMap == nil then
+        -- Loud, because everything below is guarded and would otherwise skip in silence, leaving a
+        -- page that looks fine and cannot be clicked.
+        print("[FieldQueue] ERROR: the map element is missing from the page " ..
+            "(FieldQueueMapFrame.xml id=\"ingameMap\" did not bind). Field picking is unavailable.")
+    end
     if self.ingameMap ~= nil then
         if g_currentMission ~= nil and g_currentMission.terrainSize ~= nil then
             self.ingameMap:setTerrainSize(g_currentMission.terrainSize)
@@ -120,6 +126,7 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:onClickMap(element, worldX, worldZ)
+    FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f", worldX or -1, worldZ or -1))
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(worldX, worldZ, vehicle)
     self:selectField(field)
@@ -129,6 +136,7 @@ end
 -- A hotspot click gives us the icon rather than the point, so resolve through its world position.
 -- Field hotspots sit on their field, so this lands on the same answer as clicking the field body.
 function FieldQueueMapFrame:onClickHotspot(element, hotspot)
+    FieldQueue.vlog("[FieldQueue] hotspot click: " .. tostring(hotspot ~= nil))
     if hotspot == nil or hotspot.worldX == nil or hotspot.worldZ == nil then return false end
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(hotspot.worldX, hotspot.worldZ, vehicle)
@@ -150,6 +158,43 @@ end
 --------------------------------------------------------
 -- Panel
 --------------------------------------------------------
+
+-- fqMapDiag -- report the live state of the map page.
+--
+-- Written because a map that renders and ignores clicks gives nothing to go on: every guard in
+-- onFrameOpen is a silent "if not nil", so a missing element reference skips the whole arming
+-- sequence without a single line in the log. This prints what is actually there.
+function FieldQueueMapFrame.diagCmd()
+    local menu = g_fieldQueueMenu
+    print("[FieldQueue] --- map page diagnostics ---")
+    print("  menu object            : " .. tostring(menu ~= nil))
+    if menu == nil then return end
+    local page = menu.pageMap
+    print("  pageMap                : " .. tostring(page ~= nil))
+    if page == nil then return end
+    print("  page.ingameMap element : " .. tostring(page.ingameMap ~= nil))
+    print("  page.ingameMapBase     : " .. tostring(page.ingameMapBase ~= nil))
+    print("  page.infoPanel         : " .. tostring(page.infoPanel ~= nil))
+    print("  page.fqMenu wired      : " .. tostring(page.fqMenu ~= nil))
+    print("  g_inGameMenu           : " .. tostring(g_inGameMenu ~= nil))
+    if g_inGameMenu ~= nil then
+        print("  baseIngameMap          : " .. tostring(g_inGameMenu.baseIngameMap ~= nil))
+    end
+    if page.ingameMap ~= nil then
+        local m = page.ingameMap
+        print("  map disabled           : " .. tostring(m.disabled))
+        print("  map visible            : " .. tostring(m.visible))
+        print("  map absSize            : " .. tostring(m.absSize ~= nil and
+            string.format("%.3f x %.3f", m.absSize[1], m.absSize[2]) or "nil"))
+        print("  map has setTerrainSize : " .. tostring(m.setTerrainSize ~= nil))
+        print("  map has localToWorldPos: " .. tostring(m.localToWorldPos ~= nil))
+        print("  map.ingameMap (inner)  : " .. tostring(m.ingameMap ~= nil))
+    end
+    print("  selected field         : " .. tostring(page.selectedField ~= nil
+        and page.selectedField.key or "none"))
+end
+
+addConsoleCommand("fqMapDiag", "FieldQueue: report map page state", "diagCmd", FieldQueueMapFrame)
 
 local TIER_TEXT = { [1] = "by name", [2] = "near", [3] = "on field" }
 
