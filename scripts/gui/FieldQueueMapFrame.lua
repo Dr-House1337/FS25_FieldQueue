@@ -234,7 +234,7 @@ function FieldQueueMapFrame.diagCmd()
     local missing = {}
     for _, id in ipairs({ "panelTitle", "lblField", "valField", "lblMarkers", "markerList",
                           "lblCourses", "courseList", "lblVehicle", "valVehicle", "hint",
-                          "headerPanel", "infoPanel" }) do
+                          "infoPanel" }) do
         if page[id] == nil then table.insert(missing, id) end
     end
     if #missing > 0 then
