@@ -31,7 +31,13 @@
                onDrawPostIngameMap="onDrawPostIngameMap" />
     <Bitmap profile="ingameMapCursor" id="mapCursor" visible="false" />
 
-    <ThreePartBitmap profile="fq_mapPanelBg" id="infoPanel">
+    <GuiElement profile="fq_mapPanel" id="infoPanel">
+        <!-- A plain stretched Bitmap, not a ThreePartBitmap. A three-part bitmap is start slice +
+             middle + end slice, so with a flat colour slice its middle did not span the declared
+             width and the fill stopped short of the screen edge while the right-anchored selectors
+             reached it. A single stretched bitmap covers its parent's rectangle exactly. -->
+        <Bitmap profile="fq_mapPanelFill" />
+
         <GuiElement profile="fq_mapPanelInner" id="editorBox">
 
             <Text profile="fq_mapTitle" id="panelTitle" position="0px -24px" text="" />
@@ -147,35 +153,38 @@
                 </ThreePartBitmap>
             </GuiElement>
         </GuiElement>
-    </ThreePartBitmap>
+    </GuiElement>
 
     <GUIProfiles>
-        <!-- Panel shell, flipped to the right edge.
-             fs25_secondaryMenuContainerBg paints itself with colorWhite_25 - a 25% WHITE wash,
-             which over a bright satellite map is nearly invisible and left the text sitting on bare
-             terrain. A solid dark fill is what makes a panel read as a panel.
-             Width also exceeds the 420px content by enough to cover the right-anchored selectors,
-             which reach the panel's right edge. -->
-        <Profile name="fq_mapPanelBg" extends="fs25_secondaryMenuContainerBg"
-                 with="anchorStretchingYRight">
+        <!-- Panel shell: an invisible full-height box on the right edge, with its own fill.
+             colorGlassDark is a dark TRANSPARENT grey (0.015 0.015 0.018 @ 0.65). The previous
+             colorMainUI_80 turned out to be bright blue at 80% - it is the UI accent colour, not a
+             neutral - and fs25_secondaryMenuContainerBg before that painted with colorWhite_25, a
+             white wash that vanished over a bright satellite map. -->
+        <Profile name="fq_mapPanel" extends="emptyPanel" with="anchorStretchingYRight">
             <width value="500px" />
-            <imageColor value="$preset_colorMainUI_80" />
+        </Profile>
+        <Profile name="fq_mapPanelFill" extends="baseReference"
+                 with="anchorStretchingYStretchingX">
+            <size value="100% 100%" />
+            <imageColor value="$preset_colorGlassDark" />
             <imageSliceId value="gui.colorPreset" />
         </Profile>
-        <Profile name="fq_mapPanelInner" extends="fs25_secondaryMenuContainer"
-                 with="anchorStretchingYRight">
-            <width value="420px" />
+        <!-- 460 inside 500 leaves a 40px gutter on the left; the selectors keep a 12px inset from
+             the right so nothing touches the screen edge. -->
+        <Profile name="fq_mapPanelInner" extends="emptyPanel" with="anchorStretchingYRight">
+            <width value="460px" />
         </Profile>
 
         <Profile name="fq_mapSeparator" extends="fs25_lineSeparatorTopHighlighted"
                  with="anchorTopLeft">
-            <width value="420px" />
+            <width value="448px" />
         </Profile>
 
         <!-- Left aligned, not fs25_secondaryMenuTitle: that profile centres itself (pivot 0.5 1,
              width 100%), which left the heading floating out of line with every label under it. -->
         <Profile name="fq_mapTitle" extends="fs25_textDefault" with="anchorTopLeft">
-            <size value="420px 30px" />
+            <size value="448px 30px" />
             <textSize value="20px" />
             <textBold value="true" />
             <textUpperCase value="true" />
@@ -184,19 +193,19 @@
 
         <!-- Row text. anchorTopLeft so every y offset counts down from the panel top. -->
         <Profile name="fq_mapLabel" extends="fs25_textDefault" with="anchorTopLeft">
-            <size value="420px 22px" />
+            <size value="448px 22px" />
             <textSize value="14px" />
             <textBold value="true" />
             <textUpperCase value="true" />
             <textColor value="$preset_colorWhite_50" />
         </Profile>
         <Profile name="fq_mapValue" extends="fs25_textDefault" with="anchorTopLeft">
-            <size value="420px 24px" />
+            <size value="448px 24px" />
             <textSize value="16px" />
             <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
         <Profile name="fq_mapHint" extends="fs25_textDefault" with="anchorTopLeft">
-            <size value="420px 20px" />
+            <size value="448px 20px" />
             <textSize value="13px" />
             <textColor value="$preset_colorWhite_50" />
         </Profile>
@@ -209,35 +218,35 @@
              and title both overran the panel and spilled across the map. So the row is a plain
              panel, and the selector and title are given widths that add up to fit inside it. -->
         <Profile name="fq_settingRow" extends="emptyPanel" with="anchorTopLeft">
-            <size value="420px 34px" />
+            <size value="460px 34px" />
         </Profile>
         <Profile name="fq_settingOption" extends="fs25_settingsMultiTextOption">
             <size value="215px 32px" />
-            <position value="0px 0px" />
+            <position value="-12px 0px" />
             <textSize value="14px" />
         </Profile>
         <Profile name="fq_settingTitle" extends="fs25_settingsMultiTextOptionTitle">
-            <size value="195px 20px" />
-            <width value="195px" />
+            <size value="210px 20px" />
+            <width value="210px" />
             <position value="4px 0px" />
             <textSize value="14px" />
         </Profile>
 
         <Profile name="fq_mapListBox" extends="emptyPanel" with="anchorTopLeft">
-            <size value="420px 104px" />
+            <size value="448px 104px" />
         </Profile>
         <Profile name="fq_pickSearch" extends="fs25_dialogTextInput" with="anchorTopLeft">
-            <size value="420px 34px" />
+            <size value="448px 34px" />
             <textSize value="15px" />
         </Profile>
         <!-- Tall on purpose: the whole point of the picker is seeing many destinations at once
              instead of cycling them one at a time. -->
         <Profile name="fq_pickListBox" extends="emptyPanel" with="anchorTopLeft">
-            <size value="420px 620px" />
+            <size value="448px 620px" />
         </Profile>
 
         <Profile name="fq_mapQueueBox" extends="emptyPanel" with="anchorTopLeft">
-            <size value="420px 208px" />
+            <size value="448px 208px" />
         </Profile>
         <!-- The queue list DOES respond to selection: a row is picked in order to remove or
              reorder it, so unlike the report lists above it keeps the highlight colour. -->
@@ -263,7 +272,7 @@
             <alternateBackgroundColor value="$preset_colorMainUI_10" />
         </Profile>
         <Profile name="fq_mapListItemText" extends="fs25_textDefault" with="anchorStretchingYLeft">
-            <size value="420px 26px" />
+            <size value="448px 26px" />
             <textSize value="14px" />
             <textOffset value="10px 0px" />
             <textColor value="$preset_fs25_colorMainLight" />

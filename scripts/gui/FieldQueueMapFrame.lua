@@ -135,12 +135,12 @@ function FieldQueueMapFrame:setupMenuButtons()
         callback = function() self:onClickStopQueue() end,
     }
     self.btnPickTarget = {
-        inputAction = InputAction.MENU_EXTRA_2,
+        inputAction = InputAction.MENU_ACTIVATE,
         text = txt("fq_mapBtnPickTarget", "Choose destination"),
         callback = function() self:openPicker("target") end,
     }
     self.btnPickSecond = {
-        inputAction = InputAction.MENU_CANCEL,
+        inputAction = InputAction.MENU_MAP_ACTION_1,
         text = txt("fq_mapBtnPickSecond", "2nd destination"),
         callback = function()
             local mode = self:currentMode()
@@ -452,7 +452,10 @@ function FieldQueueMapFrame:updateMapHotspots()
         end
     end
 
-    pin(self.chosenTarget)
+    -- Pin the EFFECTIVE destinations, not just explicitly chosen ones. The field destination is
+    -- usually the resolver's own answer with nothing picked by hand, and that is precisely the one
+    -- worth confirming on the map.
+    pin(self:effectiveTarget())
     pin(self.chosenSecond)
 end
 
@@ -520,7 +523,7 @@ function FieldQueueMapFrame:onClickAddField()
     table.insert(self.queue, {
         fieldKey     = field.key,
         adMode       = mode.adMode,
-        adTargetName = self.chosenTarget,
+        adTargetName = self:effectiveTarget(),
         adSecondName = self.chosenSecond,
         fillTypeName = self.chosenFill,
         courseWidth  = self.chosenCourseWidth,
@@ -652,6 +655,7 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
             targetName = marker ~= nil and marker.name or nil
         end
 
+
         if field == nil or entry == nil then
             self:setStatus("Internal error: " .. tostring(key) .. " has no field or course")
             return
@@ -777,6 +781,17 @@ local TIER_TEXT = { [1] = "by name", [2] = "near", [3] = "on field" }
 -- Job settings rows
 --------------------------------------------------------
 
+-- The destination this job will actually use: the hand-picked one if there is one, otherwise the
+-- resolver's best match. Single source of truth for the panel, the map pin and the job builder --
+-- they disagreed before, which is why pins never appeared for an auto-resolved field.
+function FieldQueueMapFrame:effectiveTarget()
+    if self.chosenTarget ~= nil then return self.chosenTarget end
+    if self.selectedField == nil then return nil end
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    local marker = FieldQueueFields:getBestMarkerForField(self.selectedField.key, vehicle)
+    return marker ~= nil and marker.name or nil
+end
+
 function FieldQueueMapFrame:currentMode()
     local ix = self.modeOption ~= nil and self.modeOption:getState() or 1
     return FieldQueueMapFrame.MODES[ix] or FieldQueueMapFrame.MODES[1]
@@ -851,10 +866,9 @@ function FieldQueueMapFrame:openPicker(role)
     -- dialog (a dialog gets it from focusInit). Typing must work the instant the picker appears --
     -- that is the entire point of it.
     if self.pickSearch ~= nil and FocusManager ~= nil then
+        -- setFocus ALONE. Calling onFocusActivate as well starts a second input capture on the
+        -- same element, and every keystroke then arrived twice.
         FocusManager:setFocus(self.pickSearch)
-        if self.pickSearch.onFocusActivate ~= nil then
-            pcall(function() self.pickSearch:onFocusActivate() end)
-        end
     end
 end
 
