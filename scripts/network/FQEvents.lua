@@ -59,6 +59,175 @@ function FQAddJobEvent:run(connection)
 end
 
 ------------------------------------------------------------
+-- FQCourseSyncEvent  (client -> server)
+------------------------------------------------------------
+--
+-- Ships a generated course to the server so a dedicated server can run a queue built on a client.
+--
+-- THE PROBLEM THIS SOLVES: courses are generated on the machine that has Courseplay's generator
+-- running for that vehicle, which on a dedicated server is a CLIENT. The server then looks the
+-- course up by name, misses, and drives the field with no course. Until now the map menu simply
+-- refused to start from a client and said so.
+--
+-- Course:writeStream / Course.createFromStream are Courseplay's own, the same pair its CoursesEvent
+-- uses, so waypoints cross the wire in the format CP already trusts. The course object itself is
+-- reached through the CP environment bridge, since Course is a CP global and invisible from here.
+--
+-- One course per event on purpose: a queue of ten fields is ten events rather than one enormous
+-- one, which keeps any single message well inside sane limits and means a failure loses one field
+-- rather than the lot.
+FQCourseSyncEvent = {}
+FQCourseSyncEvent_mt = Class(FQCourseSyncEvent, Event)
+InitEventClass(FQCourseSyncEvent, "FQCourseSyncEvent")
+
+function FQCourseSyncEvent.emptyNew()
+    return Event.new(FQCourseSyncEvent_mt)
+end
+
+function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName)
+    local self = FQCourseSyncEvent.emptyNew()
+    self.vehicle     = vehicle
+    self.fieldKey    = fieldKey or ""
+    self.workWidth   = workWidth or 0
+    self.course      = course
+    self.vehicleName = vehicleName or "?"
+    return self
+end
+
+function FQCourseSyncEvent:writeStream(streamId, connection)
+    NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteString(streamId, self.fieldKey)
+    streamWriteFloat32(streamId, self.workWidth)
+    streamWriteString(streamId, self.vehicleName)
+    local ok = self.course ~= nil and self.course.writeStream ~= nil
+    streamWriteBool(streamId, ok)
+    if ok then
+        self.course:writeStream(self.vehicle, streamId, connection)
+    end
+end
+
+function FQCourseSyncEvent:readStream(streamId, connection)
+    self.vehicle     = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    self.fieldKey    = streamReadString(streamId)
+    self.workWidth   = streamReadFloat32(streamId)
+    self.vehicleName = streamReadString(streamId)
+    if streamReadBool(streamId) then
+        local env = FieldQueueFields ~= nil and FieldQueueFields.getCpEnv(self.vehicle) or nil
+        if env ~= nil and env.Course ~= nil and env.Course.createFromStream ~= nil then
+            local ok, course = pcall(function()
+                return env.Course.createFromStream(self.vehicle, streamId, connection)
+            end)
+            if ok then self.course = course end
+        end
+        -- If the bridge is unavailable the stream MUST still be consumed or every later event on
+        -- this connection reads garbage. There is no safe way to skip an unknown number of bytes,
+        -- so this is reported rather than hidden: a desynced connection is far worse than a
+        -- missing course.
+        if self.course == nil then
+            print("[FieldQueue] ERROR: a course arrived but Courseplay was not reachable to " ..
+                "decode it. The connection may be out of step; reconnect if queues misbehave.")
+        end
+    end
+    self:run(connection)
+end
+
+function FQCourseSyncEvent:run(connection)
+    if self.course == nil or self.fieldKey == "" then return end
+    if not g_currentMission:getIsServer() then return end
+    FieldQueueCourses:store(self.fieldKey, self.course, self.workWidth, nil, "synced")
+    -- Name the machine it came from, not the server, so the library still says who made it.
+    local entry = FieldQueueCourses:get(self.fieldKey, self.workWidth)
+    if entry ~= nil then entry.vehicleName = self.vehicleName end
+    FieldQueue.vlog(string.format("[FieldQueue] Course received from a client: %s @ %.1fm",
+        self.fieldKey, self.workWidth))
+end
+
+------------------------------------------------------------
+-- FQStartFromJobsEvent  (client -> server)
+------------------------------------------------------------
+--
+-- Hands the server a whole queue at once, which is how the map menu builds one. The per-job
+-- addJob event still exists for the old menu; this exists because rebuilding a ten-field queue as
+-- ten separate events would also clear and re-broadcast the queue ten times.
+--
+-- Sent AFTER the courses it refers to (see FQCourseSyncEvent). Events are ordered per connection,
+-- so by the time the server handles this, every course is already in its library.
+FQStartFromJobsEvent = {}
+FQStartFromJobsEvent_mt = Class(FQStartFromJobsEvent, Event)
+InitEventClass(FQStartFromJobsEvent, "FQStartFromJobsEvent")
+
+function FQStartFromJobsEvent.emptyNew()
+    return Event.new(FQStartFromJobsEvent_mt)
+end
+
+function FQStartFromJobsEvent.new(vehicle, jobs)
+    local self = FQStartFromJobsEvent.emptyNew()
+    self.vehicle = vehicle
+    self.jobs = jobs or {}
+    return self
+end
+
+function FQStartFromJobsEvent:writeStream(streamId, connection)
+    NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteInt32(streamId, #self.jobs)
+    for _, j in ipairs(self.jobs) do
+        -- Every string guarded: a nil here aborts serialization mid-message and desyncs the
+        -- connection, which is far worse than a wrong name.
+        streamWriteString(streamId, j.adTargetName or "")
+        streamWriteString(streamId, j.cpCourseName or "")
+        streamWriteString(streamId, j.adReturnName or "")
+        streamWriteUInt8(streamId,  j.adMode or 1)
+        streamWriteString(streamId, j.adSecondName or "")
+        streamWriteString(streamId, j.fillTypeName or "")
+        streamWriteString(streamId, j.adWaitName or "")
+        streamWriteString(streamId, j.fieldKey or "")
+        streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
+    end
+end
+
+function FQStartFromJobsEvent:readStream(streamId, connection)
+    self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    local count = streamReadInt32(streamId)
+    self.jobs = {}
+    for _ = 1, count do
+        local job = {
+            adTargetName = streamReadString(streamId),
+            cpCourseName = streamReadString(streamId),
+            adReturnName = streamReadString(streamId),
+            adMode       = streamReadUInt8(streamId),
+            adSecondName = streamReadString(streamId),
+            fillTypeName = streamReadString(streamId),
+            adWaitName   = streamReadString(streamId),
+            fieldKey     = streamReadString(streamId),
+            courseWidth  = streamReadFloat32(streamId),
+        }
+        if job.fieldKey == "" then job.fieldKey = nil end
+        if job.courseWidth == 0 then job.courseWidth = nil end
+        table.insert(self.jobs, job)
+    end
+    self:run(connection)
+end
+
+function FQStartFromJobsEvent:run(connection)
+    if self.vehicle == nil or #self.jobs == 0 then return end
+    if not g_currentMission:getIsServer() then return end
+
+    -- Publish the synced courses under the names the jobs reference, which is what
+    -- loadCpCourseForJob looks up. Without this the server holds the courses in its library but
+    -- cannot connect them to the jobs asking for them.
+    for _, j in ipairs(self.jobs) do
+        if j.cpCourseName ~= nil and j.cpCourseName ~= "" and j.fieldKey ~= nil then
+            local entry = FieldQueueCourses:get(j.fieldKey, j.courseWidth or 0)
+            if entry ~= nil and entry.course ~= nil then
+                FieldQueue.courses[j.cpCourseName] = entry.course
+            end
+        end
+    end
+
+    FieldQueue:startQueueFromJobs(self.vehicle, self.jobs)
+end
+
+------------------------------------------------------------
 -- FQDeleteJobEvent  (client → server)
 ------------------------------------------------------------
 FQDeleteJobEvent = {}

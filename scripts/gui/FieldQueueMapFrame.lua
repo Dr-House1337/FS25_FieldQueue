@@ -894,6 +894,10 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
             adReturnName = job.adReturnName,
             adWaitName   = job.adWaitName,
             fieldKey     = key,        -- kept so a saved queue can be rebuilt from fields later
+            -- The width the course actually exists at. Carried so a client can ship the right
+            -- course to a server and the server can file it under the same library key; without
+            -- it the server stored a 0-width entry that matched nothing.
+            courseWidth  = jobWidth,
         })
     end
 

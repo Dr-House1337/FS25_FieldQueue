@@ -910,16 +910,25 @@ end
 function FieldQueue:startQueueFromJobs(vehicle, jobs)
     if vehicle == nil or jobs == nil or #jobs == 0 then return false end
 
-    -- Client refusal is deliberate, not an oversight. The courses these jobs reference were
-    -- generated locally and live in FieldQueue.courses on THIS machine; the server would look them
-    -- up, miss, and run the queue with no course. Shipping courses to the server needs the store
-    -- to sync (see FieldQueueCourses), which is the next piece of work. Until then, say so rather
-    -- than start something that cannot work.
+    -- On a client the courses exist only HERE: Courseplay's generator ran on this machine, so the
+    -- server would look each one up by name, miss, and drive the field with no course. Ship them
+    -- first, then ask the server to build the queue. Events are ordered per connection, so every
+    -- course has arrived before the start request is handled.
     if not g_currentMission:getIsServer() then
-        print("[FieldQueue] The map queue can currently only be started by the server " ..
-            "(single player, or the multiplayer host). Course syncing to a dedicated server " ..
-            "is not implemented yet.")
-        return false
+        local conn = g_client:getServerConnection()
+        local sent = 0
+        for _, j in ipairs(jobs) do
+            local course = j.cpCourseName ~= nil and self.courses[j.cpCourseName] or nil
+            if course ~= nil and j.fieldKey ~= nil then
+                conn:sendEvent(FQCourseSyncEvent.new(vehicle, j.fieldKey, j.courseWidth or 0,
+                    course, vehicle.getName ~= nil and vehicle:getName() or "?"))
+                sent = sent + 1
+            end
+        end
+        FieldQueue.vlog(string.format("[FieldQueue] Sent %d course(s) to the server, requesting start",
+            sent))
+        conn:sendEvent(FQStartFromJobsEvent.new(vehicle, jobs))
+        return true
     end
 
     local queue = self:getOrCreateQueue(vehicle)
