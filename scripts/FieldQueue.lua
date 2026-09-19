@@ -549,7 +549,9 @@ end
 function FieldQueue.readJobFromXml(xmlFile, key)
     local adTargetName = xmlFile:getValue(key .. "#adTargetName")
     if adTargetName == nil or adTargetName == "" then return nil end
-    return {
+    -- nil vehicle: a restored job keeps its stored reverseOnField rather than re-reading whatever
+    -- the tractor is doing now.
+    return FieldQueue:buildJob(nil, {
         adTargetName   = adTargetName,
         cpCourseName   = xmlFile:getValue(key .. "#cpCourseName", ""),
         reverseOnField = xmlFile:getValue(key .. "#reverseOnField", false),
@@ -558,7 +560,7 @@ function FieldQueue.readJobFromXml(xmlFile, key)
         adSecondName   = xmlFile:getValue(key .. "#adSecondName", ""),
         fillTypeName   = xmlFile:getValue(key .. "#fillTypeName", ""),
         adWaitName     = xmlFile:getValue(key .. "#adWaitName", ""),
-    }
+    })
 end
 
 function FieldQueue:saveQueueToFile(vehicle, queueName)
@@ -734,7 +736,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
         local adSecond   = getXMLString(xmlFile, baseKey .. "#adSecondName") or ""
         local fillType   = getXMLString(xmlFile, baseKey .. "#fillTypeName") or ""
         local adWait     = getXMLString(xmlFile, baseKey .. "#adWaitName") or ""  -- "" for pre-update recipes
-        table.insert(queue.jobs, {
+        table.insert(queue.jobs, self:buildJob(nil, {
             adTargetName   = adName,
             cpCourseName   = cpName,
             reverseOnField = reverse,
@@ -743,7 +745,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
             adSecondName   = adSecond,
             fillTypeName   = fillType,
             adWaitName     = adWait,
-        })
+        }))
         i = i + 1
     end
     delete(xmlFile)
@@ -787,6 +789,51 @@ function FieldQueue:handleError(vehicle, message)
     self:broadcastQueueState(vehicle)
 end
 
+-- THE one place a job table is built. Both the old menu (addJob, one job at a time) and the map
+-- menu (startQueueFromJobs, a whole queue at once) go through here.
+--
+-- They used to build the table separately, and the copy in startQueueFromJobs quietly omitted
+-- reverseOnField -- so every queue built on the map page ran as though the tractor faced forwards,
+-- with nothing to show for it. Two constructions of the same thing is how that happens, so there
+-- is now one.
+--
+-- Two jobs of it:
+--   * READ what the vehicle can tell us. Reverse driving is a property of the tractor right now,
+--     not a choice to be passed in, so it cannot be passed in wrongly.
+--   * NORMALIZE. A nil name reaching FQQueueUpdateEvent aborts streamWriteString mid-serialization
+--     in multiplayer, so every string field leaves here as a string.
+function FieldQueue:buildJob(vehicle, spec)
+    spec = spec or {}
+
+    -- Read from the vehicle when building a NEW job, so it cannot be passed in wrongly. An
+    -- explicit value wins, which is what restoring a saved job needs: it keeps the value it was
+    -- saved with rather than whatever the tractor happens to be doing now. Written out rather
+    -- than folded into the table, because an and/or chain doing this was unreadable and this is
+    -- the field whose omission caused the regression in the first place.
+    local reverseOnField
+    if spec.reverseOnField ~= nil then
+        reverseOnField = spec.reverseOnField == true
+    else
+        reverseOnField = vehicle ~= nil
+            and vehicle.spec_reverseDriving ~= nil
+            and vehicle.spec_reverseDriving.isReverseDriving == true
+    end
+
+    return {
+        adTargetName   = spec.adTargetName or "",
+        cpCourseName   = spec.cpCourseName or "",
+        adReturnName   = spec.adReturnName or "",
+        adMode         = spec.adMode or 1,
+        adSecondName   = spec.adSecondName or "",
+        fillTypeName   = spec.fillTypeName or "",
+        adWaitName     = spec.adWaitName or "",   -- combine-unloader: crew wait spot (optional)
+        reverseOnField = reverseOnField,
+        -- Which field this came from, when it was built from the map. Nothing in the runner reads
+        -- it; it is here so a queue can later be re-resolved from fields rather than marker names.
+        fieldKey       = spec.fieldKey,
+    }
+end
+
 function FieldQueue:addJob(vehicle, adTargetName, cpCourseName, adReturnName, adMode, adSecondName, fillTypeName, adWaitName)
     if not g_currentMission:getIsServer() then
         g_client:getServerConnection():sendEvent(FQAddJobEvent.new(vehicle, adTargetName, cpCourseName, adReturnName, adMode, adSecondName, fillTypeName, adWaitName))
@@ -798,20 +845,17 @@ function FieldQueue:addJob(vehicle, adTargetName, cpCourseName, adReturnName, ad
     if (adMode or 1) == 5 then
         queue.jobs = {}
     end
-    local reverseOnField = vehicle.spec_reverseDriving ~= nil
-        and vehicle.spec_reverseDriving.isReverseDriving == true
-    -- Normalize here (the single choke point feeding job tables): a nil adTargetName/cpCourseName
-    -- would crash streamWriteString when FQQueueUpdateEvent serializes the queue.
-    table.insert(queue.jobs, {
-        adTargetName   = adTargetName or "",
-        cpCourseName   = cpCourseName or "",
-        reverseOnField = reverseOnField,
-        adReturnName   = adReturnName or "",
-        adMode         = adMode or 1,
-        adSecondName   = adSecondName or "",
-        fillTypeName   = fillTypeName or "",
-        adWaitName     = adWaitName or "",   -- combine-unloader: per-field crew wait spot (optional)
+    local job = self:buildJob(vehicle, {
+        adTargetName = adTargetName,
+        cpCourseName = cpCourseName,
+        adReturnName = adReturnName,
+        adMode       = adMode,
+        adSecondName = adSecondName,
+        fillTypeName = fillTypeName,
+        adWaitName   = adWaitName,
     })
+    table.insert(queue.jobs, job)
+    local reverseOnField = job.reverseOnField
     -- Editing the recipe invalidates any restored progress -> next Start runs fresh, not a resume.
     queue.resumable = false
     FieldQueue.vlog(string.format("[FieldQueue] Job added: AD=%s, mode=%d, CP=%s, return=%s, fillType=%s, reverse=%s",
@@ -884,28 +928,9 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
         return false
     end
 
-    -- Same detection addJob does, and for the same reason: a tractor currently in reverse-drive
-    -- mode works the field backwards, and the queue has to know. This is read from the vehicle
-    -- rather than asked for, so it cannot be set wrong. Omitting it here was a regression against
-    -- the old menu, which got it via addJob.
-    local reverseOnField = vehicle.spec_reverseDriving ~= nil
-        and vehicle.spec_reverseDriving.isReverseDriving == true
-
     queue.jobs = {}
     for _, j in ipairs(jobs) do
-        table.insert(queue.jobs, {
-            adTargetName   = j.adTargetName or "",
-            cpCourseName   = j.cpCourseName or "",
-            adReturnName   = j.adReturnName,
-            adMode         = j.adMode or 1,
-            adSecondName   = j.adSecondName,
-            fillTypeName   = j.fillTypeName,
-            adWaitName     = j.adWaitName,
-            reverseOnField = reverseOnField,
-            -- Which field this job came from. Nothing in the runner reads it; it is here so a
-            -- queue can later be re-resolved from fields rather than from marker names.
-            fieldKey       = j.fieldKey,
-        })
+        table.insert(queue.jobs, self:buildJob(vehicle, j))
     end
     queue.currentJobIndex = 1
     queue.resumable = false
