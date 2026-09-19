@@ -115,32 +115,32 @@ function FieldQueueMapFrame:setupMenuButtons()
         end,
     }
     self.btnAdd = {
-        inputAction = InputAction.MENU_EXTRA_1,
+        inputAction = InputAction.FQ_MAP_ADD,
         text = txt("fq_mapBtnAdd", "Add field"),
         callback = function() self:onClickAddField() end,
     }
     self.btnRemove = {
-        inputAction = InputAction.MENU_EXTRA_2,
+        inputAction = InputAction.FQ_MAP_REMOVE,
         text = txt("fq_mapBtnRemove", "Remove"),
         callback = function() self:onClickRemoveField() end,
     }
     self.btnStart = {
-        inputAction = InputAction.MENU_ACCEPT,
+        inputAction = InputAction.FQ_MAP_START,
         text = txt("fq_mapBtnStart", "Start queue"),
         callback = function() self:onClickStartQueue() end,
     }
     self.btnStop = {
-        inputAction = InputAction.MENU_ACCEPT,
+        inputAction = InputAction.FQ_MAP_START,
         text = txt("fq_mapBtnStop", "Stop queue"),
         callback = function() self:onClickStopQueue() end,
     }
     self.btnPickTarget = {
-        inputAction = InputAction.MENU_ACTIVATE,
+        inputAction = InputAction.FQ_MAP_PICK_TARGET,
         text = txt("fq_mapBtnPickTarget", "Choose destination"),
         callback = function() self:openPicker("target") end,
     }
     self.btnPickSecond = {
-        inputAction = InputAction.MENU_MAP_ACTION_1,
+        inputAction = InputAction.FQ_MAP_PICK_SECOND,
         text = txt("fq_mapBtnPickSecond", "2nd destination"),
         callback = function()
             local mode = self:currentMode()
@@ -1136,6 +1136,10 @@ function FieldQueueMapFrame:onSettingChanged()
     self:readSettings()
     -- The mode row changes which other rows exist, so a change anywhere rebuilds them all.
     self:refreshSettings()
+    -- ...and the map pins follow the selectors. Without this they only moved when a field was
+    -- clicked again, so cycling the destination left the pin sitting on the previous one.
+    self:updateMapHotspots()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
 end
 
 function FieldQueueMapFrame:refreshPanel()

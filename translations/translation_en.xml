@@ -107,5 +107,10 @@
         <text name="fq_mapBtnPickTarget" text="Choose destination"/>
         <text name="fq_mapBtnPickSecond" text="2nd destination"/>
         <text name="fq_mapPickCount" text="%d of %d destinations"/>
+        <text name="input_FQ_MAP_ADD" text="Field Queue: add field to queue"/>
+        <text name="input_FQ_MAP_REMOVE" text="Field Queue: remove queue entry"/>
+        <text name="input_FQ_MAP_PICK_TARGET" text="Field Queue: choose field destination"/>
+        <text name="input_FQ_MAP_PICK_SECOND" text="Field Queue: choose second destination"/>
+        <text name="input_FQ_MAP_START" text="Field Queue: start/stop queue"/>
     </texts>
 </l10n>

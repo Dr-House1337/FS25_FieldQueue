@@ -65,6 +65,16 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
 
     <actions>
         <action name="FQ_MENU" axisType="HALF" />
+        <!-- Map-menu footer actions. Deliberately FieldQueue's own rather than the shared
+             MENU_ACCEPT / MENU_ACTIVATE / MENU_EXTRA_*: rebinding one of those to suit this menu
+             would change every other menu in the game too. TabbedMenu registers an input event for
+             any action outside its own defaults and removes it on page change, so custom actions
+             work as footer buttons and stay scoped to this page. -->
+        <action name="FQ_MAP_ADD"         axisType="HALF" />
+        <action name="FQ_MAP_REMOVE"      axisType="HALF" />
+        <action name="FQ_MAP_PICK_TARGET" axisType="HALF" />
+        <action name="FQ_MAP_PICK_SECOND" axisType="HALF" />
+        <action name="FQ_MAP_START"       axisType="HALF" />
         <action name="FQ_CONTINUE" axisType="HALF" />
         <action name="FQ_SUPPLY_NEXT" axisType="HALF" />
         <action name="FQ_SUPPLY_END" axisType="HALF" />
@@ -73,6 +83,21 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
     <inputBinding>
         <actionBinding action="FQ_MENU">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_q" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_ADD">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_x" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_REMOVE">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_c" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_PICK_TARGET">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_v" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_PICK_SECOND">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_b" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_START">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_return" />
         </actionBinding>
         <actionBinding action="FQ_CONTINUE">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_lalt KEY_c" />
