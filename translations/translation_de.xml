@@ -112,5 +112,29 @@
         <text name="input_FQ_MAP_PICK_TARGET" text="Field Queue: Feld-Ziel wählen"/>
         <text name="input_FQ_MAP_PICK_SECOND" text="Field Queue: 2. Ziel wählen"/>
         <text name="input_FQ_MAP_START" text="Field Queue: Queue starten/stoppen"/>
+        <text name="input_FQ_MAP_PICK_VEHICLE" text="Field Queue: Arbeitsfahrzeug wählen"/>
+        <text name="fq_mapBtnPickVehicle" text="Fahrzeug wählen"/>
+        <text name="fq_mapPickVehicleHint" text="Fahrzeug auf der Karte anklicken"/>
+        <text name="fq_mapPickVehicleNone" text="Kein passendes Fahrzeug in der Nähe"/>
+        <text name="fq_savedTitle" text="Gespeicherte Queues"/>
+        <text name="fq_savedLblList" text="Gespeicherte Queues"/>
+        <text name="fq_savedLblDetail" text="Inhalt"/>
+        <text name="fq_savedEmpty" text="noch nichts gespeichert"/>
+        <text name="fq_savedBtnSave" text="Queue speichern"/>
+        <text name="fq_savedBtnLoad" text="Laden"/>
+        <text name="fq_savedBtnDelete" text="Löschen"/>
+        <text name="fq_savedPrompt" text="Name für diese Queue"/>
+        <text name="fq_savedLoaded" text="'%s' geladen (%d Jobs)"/>
+        <text name="fq_savedDeleteAsk" text="Gespeicherte Queue '%s' löschen?"/>
+        <text name="fq_savedHint" text="Queues werden ohne Fahrzeug gespeichert - jede Maschine kann sie fahren."/>
+        <text name="fq_setTitle" text="Einstellungen"/>
+        <text name="fq_setLblVerbose" text="Ausführliche Logs"/>
+        <text name="fq_setLblRadius" text="Ziel-Suchradius"/>
+        <text name="fq_setLblDefaultMode" text="Standard-Modus"/>
+        <text name="fq_setOn" text="An"/>
+        <text name="fq_setOff" text="Aus"/>
+        <text name="fq_setHintFields" text="%d Felder auf dieser Karte, %d mit gefundenem Ziel"/>
+        <text name="fq_setHintRadius" text="Ein größerer Radius findet mehr Ziele, trifft aber eher das Nachbarfeld."/>
+        <text name="fq_setHintVerbose" text="Schreibt Queue-Details in log.txt. Nützlich beim Melden von Problemen."/>
     </texts>
 </l10n>

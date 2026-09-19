@@ -74,6 +74,7 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
         <action name="FQ_MAP_REMOVE"      axisType="HALF" />
         <action name="FQ_MAP_PICK_TARGET" axisType="HALF" />
         <action name="FQ_MAP_PICK_SECOND" axisType="HALF" />
+        <action name="FQ_MAP_PICK_VEHICLE" axisType="HALF" />
         <action name="FQ_MAP_START"       axisType="HALF" />
         <action name="FQ_CONTINUE" axisType="HALF" />
         <action name="FQ_SUPPLY_NEXT" axisType="HALF" />
@@ -95,6 +96,9 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
         </actionBinding>
         <actionBinding action="FQ_MAP_PICK_SECOND">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_b" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_PICK_VEHICLE">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_n" />
         </actionBinding>
         <actionBinding action="FQ_MAP_START">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_return" />
@@ -118,11 +122,14 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
     <extraSourceFiles>
         <sourceFile filename="scripts/gui/FieldQueuePDAFrame.lua"/>
         <sourceFile filename="scripts/gui/FieldQueueMapFrame.lua"/>
+        <sourceFile filename="scripts/gui/FieldQueueSavedFrame.lua"/>
+        <sourceFile filename="scripts/gui/FieldQueueSettingsFrame.lua"/>
         <sourceFile filename="scripts/gui/FieldQueueMenu.lua"/>
         <sourceFile filename="scripts/FieldQueueSpec.lua"/>
         <sourceFile filename="scripts/FieldQueue.lua"/>
         <sourceFile filename="scripts/FieldQueueFields.lua"/>
         <sourceFile filename="scripts/FieldQueueCourses.lua"/>
+        <sourceFile filename="scripts/FieldQueueSaved.lua"/>
         <sourceFile filename="scripts/network/FQEvents.lua"/>
     </extraSourceFiles>
 </modDesc>

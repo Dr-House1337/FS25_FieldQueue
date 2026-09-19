@@ -139,6 +139,11 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnPickTarget", "Choose destination"),
         callback = function() self:openPicker("target") end,
     }
+    self.btnPickVehicle = {
+        inputAction = InputAction.FQ_MAP_PICK_VEHICLE,
+        text = txt("fq_mapBtnPickVehicle", "Choose vehicle"),
+        callback = function() self:onClickPickVehicle() end,
+    }
     self.btnPickSecond = {
         inputAction = InputAction.FQ_MAP_PICK_SECOND,
         text = txt("fq_mapBtnPickSecond", "2nd destination"),
@@ -149,6 +154,66 @@ function FieldQueueMapFrame:setupMenuButtons()
             self:openPicker("second")
         end,
     }
+end
+
+--------------------------------------------------------
+-- Choosing the working vehicle
+--------------------------------------------------------
+
+-- Every vehicle this queue could run on: Courseplay-capable, and belonging to a farm the player
+-- may control. A vehicle without CP cannot do fieldwork, so offering it would only fail later.
+function FieldQueueMapFrame:selectableVehicles()
+    local out = {}
+    local list = (g_currentMission ~= nil and g_currentMission.vehicleSystem ~= nil
+                  and g_currentMission.vehicleSystem.vehicles) or {}
+    for _, v in pairs(list) do
+        if v ~= nil and v.cpDetectFieldBoundary ~= nil then
+            local ok = true
+            if g_currentMission.accessHandler ~= nil then
+                ok = g_currentMission.accessHandler:canPlayerAccess(v) == true
+            end
+            if ok then table.insert(out, v) end
+        end
+    end
+    return out
+end
+
+-- Arm vehicle picking. The next map click takes the nearest suitable vehicle, which is how you
+-- tell two identically named tractors apart: by where they are, not by reading a list.
+function FieldQueueMapFrame:onClickPickVehicle()
+    self.pickingVehicle = true
+    self:setStatus(i18n("fq_mapPickVehicleHint", "Click the map on the vehicle to use"))
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+function FieldQueueMapFrame:applyVehiclePick(worldX, worldZ)
+    if not self.pickingVehicle then return false end
+    local best, bestD = nil, 250
+    for _, v in ipairs(self:selectableVehicles()) do
+        local ok, x, _, z = pcall(function()
+            return getWorldTranslation(v.rootNode)
+        end)
+        if ok and x ~= nil then
+            local dx, dz = x - worldX, z - worldZ
+            local d = math.sqrt(dx * dx + dz * dz)
+            if d < bestD then best, bestD = v, d end
+        end
+    end
+
+    self.pickingVehicle = false
+    if best == nil then
+        self:setStatus(i18n("fq_mapPickVehicleNone", "No usable vehicle near there"))
+    else
+        if self.fqMenu ~= nil then self.fqMenu:setCurrentVehicle(best) end
+        -- Remembered so the menu opens on this vehicle next time it is opened on foot.
+        FieldQueueMapFrame.lastVehicle = best
+        self:setStatus(string.format("%s  (%.0f m)", best:getName(), bestD))
+        -- Work width comes from the vehicle, so every course choice has to be reconsidered.
+        self.chosenCourseWidth = nil
+        self:refreshPanel()
+    end
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+    return true
 end
 
 -- Whether the vehicle this page is acting for is currently running a queue. Drives whether the
@@ -189,6 +254,7 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     if self.pickerOpen then
         return { self.btnBack }
     end
+    table.insert(buttons, self.btnPickVehicle)
     if self.selectedField ~= nil then
         table.insert(buttons, self.btnAdd)
         table.insert(buttons, self.btnPickTarget)
@@ -326,6 +392,9 @@ end
 --------------------------------------------------------
 
 function FieldQueueMapFrame:onClickMap(element, worldX, worldZ)
+    -- While arming a vehicle the click means "that one", not "select this field".
+    if self:applyVehiclePick(worldX, worldZ) then return true end
+
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(worldX, worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] map click: x=%.1f z=%.1f -> %s",
@@ -344,6 +413,8 @@ end
 -- ground is onClickMap's business.
 function FieldQueueMapFrame:onClickHotspot(element, hotspot)
     if hotspot == nil or hotspot.worldX == nil or hotspot.worldZ == nil then return false end
+    -- A vehicle on the map IS a hotspot, so clicking its icon is the natural way to choose it.
+    if self:applyVehiclePick(hotspot.worldX, hotspot.worldZ) then return true end
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local field = FieldQueueFields:getFieldAtWorldPosition(hotspot.worldX, hotspot.worldZ, vehicle)
     FieldQueue.vlog(string.format("[FieldQueue] hotspot click: x=%.1f z=%.1f -> %s",

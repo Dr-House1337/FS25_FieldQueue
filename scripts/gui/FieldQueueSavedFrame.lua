@@ -1,0 +1,224 @@
+-- FieldQueueSavedFrame.lua
+--
+-- Saved queues page: save what is on the map page under a name, load it back, delete it.
+--
+-- Loading puts the queue back on the MAP page rather than starting it, because a saved queue
+-- carries no vehicle (see FieldQueueSaved) and a vehicle has to be chosen before anything can run.
+-- That also leaves the loaded queue editable, which is usually what you want when reusing last
+-- season's round with one field swapped.
+
+FieldQueueSavedFrame = {}
+local FieldQueueSavedFrame_mt = Class(FieldQueueSavedFrame, TabbedMenuFrameElement)
+
+FieldQueueSavedFrame.NAME = "FieldQueueSavedFrame"
+
+local function i18n(key, fallback)
+    return (key ~= nil and g_i18n:hasText(key)) and g_i18n:getText(key) or fallback
+end
+
+function FieldQueueSavedFrame.new(target, customMt)
+    local self = TabbedMenuFrameElement.new(target, customMt or FieldQueueSavedFrame_mt)
+    self.name = FieldQueueSavedFrame.NAME
+    self.rows = {}
+    self.names = {}
+    self.selected = 1
+    return self
+end
+
+function FieldQueueSavedFrame.setupGui()
+    local frame = FieldQueueSavedFrame.new()
+    g_gui:loadGui(Utils.getFilename("gui/pages/FieldQueueSavedFrame.xml", FieldQueue.MOD_DIR),
+        FieldQueueSavedFrame.NAME, frame, true)
+end
+
+function FieldQueueSavedFrame:initialize(menu)
+    self.fqMenu = menu
+    local function txt(key, fallback)
+        return g_i18n:hasText(key) and g_i18n:getText(key) or fallback
+    end
+    self.btnBack = {
+        inputAction = InputAction.MENU_BACK,
+        text = txt("button_back", "Back"),
+        callback = function() if self.fqMenu ~= nil then self.fqMenu:exitMenu() end end,
+    }
+    self.btnSave = {
+        inputAction = InputAction.FQ_MAP_ADD,
+        text = txt("fq_savedBtnSave", "Save current queue"),
+        callback = function() self:onClickSave() end,
+    }
+    self.btnLoad = {
+        inputAction = InputAction.FQ_MAP_START,
+        text = txt("fq_savedBtnLoad", "Load"),
+        callback = function() self:onClickLoad() end,
+    }
+    self.btnDelete = {
+        inputAction = InputAction.FQ_MAP_REMOVE,
+        text = txt("fq_savedBtnDelete", "Delete"),
+        callback = function() self:onClickDelete() end,
+    }
+end
+
+function FieldQueueSavedFrame:getHasCustomMenuButtons()
+    return self.btnBack ~= nil
+end
+
+function FieldQueueSavedFrame:getMenuButtonInfo()
+    if self.btnBack == nil then return nil end
+    local buttons = { self.btnBack }
+    local mapPage = self.fqMenu ~= nil and self.fqMenu.pageMap or nil
+    -- Saving is only meaningful with something to save.
+    if mapPage ~= nil and #(mapPage.queue or {}) > 0 then
+        table.insert(buttons, self.btnSave)
+    end
+    if #self.names > 0 then
+        table.insert(buttons, self.btnLoad)
+        table.insert(buttons, self.btnDelete)
+    end
+    return buttons
+end
+
+--------------------------------------------------------
+-- List
+--------------------------------------------------------
+
+function FieldQueueSavedFrame:getNumberOfItemsInSection(list, section)
+    return #self.rows
+end
+
+function FieldQueueSavedFrame:populateCellForItemInSection(list, section, index, cell)
+    local text = self.rows[index]
+    if text ~= nil and cell.attributes ~= nil and cell.attributes.listItemText ~= nil then
+        cell.attributes.listItemText:setText(text)
+    end
+end
+
+function FieldQueueSavedFrame:onClickSavedList(list, section, index)
+    self.selected = index or 1
+    self:refreshDetail()
+end
+
+function FieldQueueSavedFrame:onDoubleClickSavedList(list, section, index)
+    self.selected = index or 1
+    self:onClickLoad()
+end
+
+function FieldQueueSavedFrame:onFrameOpen()
+    FieldQueueSavedFrame:superClass().onFrameOpen(self)
+    if self.savedList ~= nil then self.savedList:setDataSource(self) end
+    if self.savedTitle ~= nil then self.savedTitle:setText(i18n("fq_savedTitle", "Saved queues")) end
+    if self.lblSaved ~= nil then self.lblSaved:setText(i18n("fq_savedLblList", "Saved queues")) end
+    if self.lblDetail ~= nil then self.lblDetail:setText(i18n("fq_savedLblDetail", "Contents")) end
+    self:refresh()
+end
+
+function FieldQueueSavedFrame:refresh()
+    self.names = FieldQueueSaved:names()
+    self.rows = {}
+    for _, name in ipairs(self.names) do
+        local jobs = FieldQueueSaved:get(name) or {}
+        table.insert(self.rows, string.format("%s   (%d)", name, #jobs))
+    end
+    if #self.rows == 0 then
+        table.insert(self.rows, i18n("fq_savedEmpty", "nothing saved yet"))
+    end
+    if self.savedList ~= nil then self.savedList:reloadData() end
+    self:refreshDetail()
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+-- Spell out what a saved queue contains. A name alone ("Harvest") says nothing about whether it
+-- is the round you meant, and loading the wrong one silently is worse than an extra line of text.
+function FieldQueueSavedFrame:refreshDetail()
+    local name = self.names[self.selected]
+    local jobs = name ~= nil and FieldQueueSaved:get(name) or nil
+    if jobs == nil then
+        if self.valDetail ~= nil then self.valDetail:setText("-") end
+        if self.savedHint ~= nil then
+            self.savedHint:setText(i18n("fq_savedHint",
+                "Queues are saved without a vehicle, so any machine can run them."))
+        end
+        return
+    end
+
+    local parts = {}
+    for i, j in ipairs(jobs) do
+        if i > 8 then
+            table.insert(parts, string.format("... +%d", #jobs - 8))
+            break
+        end
+        local f = FieldQueueFields:getField(j.fieldKey, nil)
+        table.insert(parts, f ~= nil and tostring(f.name) or tostring(j.fieldKey))
+    end
+    if self.valDetail ~= nil then
+        self.valDetail:setText(table.concat(parts, ", "))
+    end
+    if self.savedHint ~= nil then
+        self.savedHint:setText(i18n("fq_savedHint",
+            "Queues are saved without a vehicle, so any machine can run them."))
+    end
+end
+
+--------------------------------------------------------
+-- Actions
+--------------------------------------------------------
+
+function FieldQueueSavedFrame:onClickSave()
+    local mapPage = self.fqMenu ~= nil and self.fqMenu.pageMap or nil
+    if mapPage == nil or #(mapPage.queue or {}) == 0 then return end
+
+    -- The base game's text dialog, the same one the old menu used for naming a queue.
+    g_gui:showTextInputDialog({
+        text = "",
+        dialogPrompt = i18n("fq_savedPrompt", "Name for this queue"),
+        imePrompt = i18n("fq_savedPrompt", "Name for this queue"),
+        maxCharacters = 40,
+        confirmText = i18n("button_ok", "OK"),
+        target = self,
+        callback = function(_, name, clickOk)
+            if not clickOk or name == nil or name == "" then return end
+            FieldQueueSaved:save(name, mapPage.queue)
+            self:refresh()
+        end,
+    })
+end
+
+function FieldQueueSavedFrame:onClickLoad()
+    local name = self.names[self.selected]
+    if name == nil then return end
+    local jobs = FieldQueueSaved:get(name)
+    if jobs == nil then return end
+    local mapPage = self.fqMenu ~= nil and self.fqMenu.pageMap or nil
+    if mapPage == nil then return end
+
+    -- Copy, so editing the loaded queue on the map page does not quietly rewrite what is saved.
+    local copy = {}
+    for _, j in ipairs(jobs) do
+        local c = {}
+        for k, v in pairs(j) do c[k] = v end
+        table.insert(copy, c)
+    end
+    mapPage.queue = copy
+    mapPage.queueIndex = 1
+    mapPage:setStatus(string.format(i18n("fq_savedLoaded", "Loaded '%s' (%d jobs)"), name, #copy))
+
+    -- Straight to the map page: a loaded queue still needs a vehicle, and that is chosen there.
+    if self.fqMenu ~= nil and self.fqMenu.goToMapPage ~= nil then
+        self.fqMenu:goToMapPage()
+    end
+end
+
+function FieldQueueSavedFrame:onClickDelete()
+    local name = self.names[self.selected]
+    if name == nil then return end
+    g_gui:showYesNoDialog({
+        text = string.format(i18n("fq_savedDeleteAsk", "Delete the saved queue '%s'?"), name),
+        callback = function(_, yes)
+            if yes then
+                FieldQueueSaved:delete(name)
+                self.selected = 1
+                self:refresh()
+            end
+        end,
+        target = self,
+    })
+end

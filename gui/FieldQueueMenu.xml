@@ -17,6 +17,8 @@
     <Paging profile="uiInGameMenuPaging" onPageChange="onPageChange" onPageUpdate="onPageUpdate"
             id="pagingElement">
         <FrameReference ref="fieldQueueMapFrame" name="fieldQueueMapFrame" id="pageMap" />
+        <FrameReference ref="fieldQueueSavedFrame" name="fieldQueueSavedFrame" id="pageSaved" />
+        <FrameReference ref="fieldQueueSettingsFrame" name="fieldQueueSettingsFrame" id="pageSettings" />
     </Paging>
 
     <Bitmap profile="fs25_tabListContainer" id="header">

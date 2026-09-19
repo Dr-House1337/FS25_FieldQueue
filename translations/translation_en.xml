@@ -112,5 +112,29 @@
         <text name="input_FQ_MAP_PICK_TARGET" text="Field Queue: choose field destination"/>
         <text name="input_FQ_MAP_PICK_SECOND" text="Field Queue: choose second destination"/>
         <text name="input_FQ_MAP_START" text="Field Queue: start/stop queue"/>
+        <text name="input_FQ_MAP_PICK_VEHICLE" text="Field Queue: choose working vehicle"/>
+        <text name="fq_mapBtnPickVehicle" text="Choose vehicle"/>
+        <text name="fq_mapPickVehicleHint" text="Click the map on the vehicle to use"/>
+        <text name="fq_mapPickVehicleNone" text="No usable vehicle near there"/>
+        <text name="fq_savedTitle" text="Saved queues"/>
+        <text name="fq_savedLblList" text="Saved queues"/>
+        <text name="fq_savedLblDetail" text="Contents"/>
+        <text name="fq_savedEmpty" text="nothing saved yet"/>
+        <text name="fq_savedBtnSave" text="Save current queue"/>
+        <text name="fq_savedBtnLoad" text="Load"/>
+        <text name="fq_savedBtnDelete" text="Delete"/>
+        <text name="fq_savedPrompt" text="Name for this queue"/>
+        <text name="fq_savedLoaded" text="Loaded '%s' (%d jobs)"/>
+        <text name="fq_savedDeleteAsk" text="Delete the saved queue '%s'?"/>
+        <text name="fq_savedHint" text="Queues are saved without a vehicle, so any machine can run them."/>
+        <text name="fq_setTitle" text="Settings"/>
+        <text name="fq_setLblVerbose" text="Verbose logging"/>
+        <text name="fq_setLblRadius" text="Destination match radius"/>
+        <text name="fq_setLblDefaultMode" text="Default job mode"/>
+        <text name="fq_setOn" text="On"/>
+        <text name="fq_setOff" text="Off"/>
+        <text name="fq_setHintFields" text="%d fields on this map, %d with a destination found"/>
+        <text name="fq_setHintRadius" text="A larger radius finds destinations for more fields, but is likelier to pick a neighbour's."/>
+        <text name="fq_setHintVerbose" text="Verbose logging writes queue detail to log.txt. Useful when reporting a problem."/>
     </texts>
 </l10n>

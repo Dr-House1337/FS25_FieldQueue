@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+
+<!--
+  Settings page.
+
+  These are the switches that were previously only reachable as console commands (fqVerbose and
+  friends). A console command is fine while developing and poor as the only way a player can change
+  behaviour, which is the whole reason this page exists.
+
+  Reuses the same settings-row shape as the map page: a MultiTextOption with a title beside it,
+  sized for this panel rather than for a full-width settings screen.
+-->
+<GUI name="fieldQueueSettingsFrame">
+
+    <GuiElement profile="fq_setPanel" id="settingsPanel">
+        <Bitmap profile="fq_setFill" />
+
+        <GuiElement profile="fq_setInner">
+            <Text profile="fq_setTitle" id="settingsTitle" position="0px -24px" text="" />
+            <ThreePartBitmap profile="fq_setSeparator" position="0px -60px" />
+
+            <Bitmap profile="fq_setRow" position="0px -86px">
+                <MultiTextOption profile="fq_setOption" id="optVerbose" onClick="onSettingChanged" />
+                <Text profile="fq_setRowTitle" id="lblVerbose" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_setRow" position="0px -130px">
+                <MultiTextOption profile="fq_setOption" id="optRadius" onClick="onSettingChanged" />
+                <Text profile="fq_setRowTitle" id="lblRadius" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_setRow" position="0px -174px">
+                <MultiTextOption profile="fq_setOption" id="optDefaultMode" onClick="onSettingChanged" />
+                <Text profile="fq_setRowTitle" id="lblDefaultMode" text="" />
+            </Bitmap>
+
+            <ThreePartBitmap profile="fq_setSeparator" position="0px -230px" />
+            <Text profile="fq_setHint" position="0px -250px" text="" id="setHint1" />
+            <Text profile="fq_setHint" position="0px -276px" text="" id="setHint2" />
+            <Text profile="fq_setHint" position="0px -302px" text="" id="setHint3" />
+        </GuiElement>
+    </GuiElement>
+
+    <GUIProfiles>
+        <Profile name="fq_setPanel" extends="emptyPanel" with="anchorMiddleCenter">
+            <size value="900px 420px" />
+        </Profile>
+        <Profile name="fq_setFill" extends="baseReference" with="anchorStretchingYStretchingX">
+            <size value="100% 100%" />
+            <imageColor value="$preset_colorGlassDark" />
+            <imageSliceId value="gui.colorPreset" />
+        </Profile>
+        <Profile name="fq_setInner" extends="emptyPanel" with="anchorTopLeft">
+            <position value="30px 0px" />
+            <size value="840px 420px" />
+        </Profile>
+
+        <Profile name="fq_setTitle" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 30px" />
+            <textSize value="20px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainHighlight" />
+        </Profile>
+        <Profile name="fq_setSeparator" extends="fs25_lineSeparatorTopHighlighted"
+                 with="anchorTopLeft">
+            <width value="840px" />
+        </Profile>
+        <Profile name="fq_setRow" extends="emptyPanel" with="anchorTopLeft">
+            <size value="840px 36px" />
+        </Profile>
+        <Profile name="fq_setOption" extends="fs25_settingsMultiTextOption">
+            <size value="300px 34px" />
+            <position value="-12px 0px" />
+            <textSize value="15px" />
+        </Profile>
+        <Profile name="fq_setRowTitle" extends="fs25_settingsMultiTextOptionTitle">
+            <size value="500px 22px" />
+            <width value="500px" />
+            <position value="4px 0px" />
+            <textSize value="15px" />
+        </Profile>
+        <Profile name="fq_setHint" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 22px" />
+            <textSize value="13px" />
+            <textColor value="$preset_colorWhite_50" />
+        </Profile>
+    </GUIProfiles>
+</GUI>
