@@ -145,5 +145,7 @@
         <text name="fq_savedStored" text="Als '%s' gespeichert"/>
         <text name="fq_mapBtnContinue" text="Fortsetzen (%d/%d)"/>
         <text name="fq_mapBtnAdopt" text="Laufenden Job übernehmen (%d/%d)"/>
+        <text name="fq_mapLblReturn" text="Rückkehr zu"/>
+        <text name="fq_mapLblWait" text="Warteposition"/>
     </texts>
 </l10n>

@@ -884,6 +884,13 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
         return false
     end
 
+    -- Same detection addJob does, and for the same reason: a tractor currently in reverse-drive
+    -- mode works the field backwards, and the queue has to know. This is read from the vehicle
+    -- rather than asked for, so it cannot be set wrong. Omitting it here was a regression against
+    -- the old menu, which got it via addJob.
+    local reverseOnField = vehicle.spec_reverseDriving ~= nil
+        and vehicle.spec_reverseDriving.isReverseDriving == true
+
     queue.jobs = {}
     for _, j in ipairs(jobs) do
         table.insert(queue.jobs, {
@@ -894,7 +901,7 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
             adSecondName   = j.adSecondName,
             fillTypeName   = j.fillTypeName,
             adWaitName     = j.adWaitName,
-            reverseOnField = j.reverseOnField,
+            reverseOnField = reverseOnField,
             -- Which field this job came from. Nothing in the runner reads it; it is here so a
             -- queue can later be re-resolved from fields rather than from marker names.
             fieldKey       = j.fieldKey,

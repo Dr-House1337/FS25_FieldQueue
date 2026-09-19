@@ -406,6 +406,18 @@ function FieldQueueMapFrame:onFrameOpen()
         self.ingameMapBase:restoreDefaultFilter()
     end
 
+    -- Re-assert the vehicle being driven every time the page opens. The menu decides this in
+    -- onOpen, but a remembered pick was still winning in practice; whatever the cause in the
+    -- lifecycle, sitting in a tractor is an unambiguous statement of which vehicle is meant and it
+    -- should beat anything remembered. Checked here because this page is what displays and uses it.
+    local entered = FieldQueue:getEnteredVehicle()
+    if entered ~= nil and self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() ~= entered then
+        self.fqMenu:setCurrentVehicle(entered)
+        FieldQueueMapFrame.lastVehicle = entered
+        -- Work width comes from the vehicle, so a course variant chosen for the old one is void.
+        self.chosenCourseWidth = nil
+    end
+
     -- Rebuild from live data every time the page opens: AD markers can be created, custom fields
     -- drawn and courses generated while the menu is closed, and a stale catalogue would silently
     -- present yesterday's world.
@@ -678,6 +690,8 @@ function FieldQueueMapFrame:onClickAddField()
         adTargetName = self:effectiveTarget(),
         adSecondName = self.chosenSecond,
         fillTypeName = self.chosenFill,
+        adReturnName = self.chosenReturn,
+        adWaitName   = self.chosenWait,
         courseWidth  = self.chosenCourseWidth,
     })
     self.queueIndex = #self.queue
@@ -877,6 +891,7 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width)
             adMode       = job.adMode or 1,
             adSecondName = job.adSecondName,
             fillTypeName = job.fillTypeName,
+            adReturnName = job.adReturnName,
             adWaitName   = job.adWaitName,
             fieldKey     = key,        -- kept so a saved queue can be rebuilt from fields later
         })
@@ -1261,6 +1276,35 @@ function FieldQueueMapFrame:refreshSettings()
         end
     end
 
+    -- Return destination, offered for every mode: "-" first, because going home afterwards is
+    -- optional and the old menu treated it that way too.
+    local returnChoices = { { name = nil, label = "-" } }
+    do
+        local fx = field ~= nil and field.dx or nil
+        local fz = field ~= nil and field.dz or nil
+        for _, m in ipairs(self:allMarkerNames(vehicle, fx, fz)) do
+            table.insert(returnChoices, { name = m.name, label = m.name })
+        end
+    end
+    self.returnChoices = returnChoices
+    self:applyChoices(self.returnOption, returnChoices, self.chosenReturn)
+
+    -- Wait point: where a combine unloader stages until the harvester is actually cutting. Shares
+    -- its slot with the fill type, which no mode needs at the same time.
+    local needsWait = mode.needsWait == true
+    if self.rowWait ~= nil then self.rowWait:setVisible(needsWait) end
+    if needsWait then
+        local waitChoices = { { name = nil, label = "-" } }
+        for _, m in ipairs(self:allMarkerNames(vehicle, nil, nil)) do
+            table.insert(waitChoices, { name = m.name, label = m.name })
+        end
+        self.waitChoices = waitChoices
+        self:applyChoices(self.waitOption, waitChoices, self.chosenWait)
+        if self.lblWait ~= nil then
+            self.lblWait:setText(i18n("fq_mapLblWait", "Wait point"))
+        end
+    end
+
     local needsFill = mode.needsFillType == true
     if self.rowFill ~= nil then self.rowFill:setVisible(needsFill) end
     if needsFill then
@@ -1307,6 +1351,7 @@ function FieldQueueMapFrame:refreshSettings()
     if self.lblTarget ~= nil then self.lblTarget:setText(i18n("fq_mapLblTarget", "Field destination")) end
     if self.lblFill ~= nil then self.lblFill:setText(i18n("fq_mapLblFill", "Fill type")) end
     if self.lblCourse ~= nil then self.lblCourse:setText(i18n("fq_mapLblCourse", "Course")) end
+    if self.lblReturn ~= nil then self.lblReturn:setText(i18n("fq_mapLblReturn", "Return to")) end
 end
 
 -- Push labels into a selector, keeping the previously chosen value selected if it still exists.
@@ -1332,6 +1377,8 @@ function FieldQueueMapFrame:readSettings()
     self.chosenSecond      = pick(self.secondOption, self.secondChoices)
     self.chosenFill        = pick(self.fillOption,   self.fillChoices)
     self.chosenCourseWidth = pick(self.courseOption, self.courseChoices)
+    self.chosenReturn      = pick(self.returnOption, self.returnChoices)
+    self.chosenWait        = pick(self.waitOption,   self.waitChoices)
 end
 
 function FieldQueueMapFrame:onSettingChanged()

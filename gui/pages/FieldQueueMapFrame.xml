@@ -77,16 +77,33 @@
                 <Text profile="fq_settingTitle" id="lblCourse" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -244px" id="rowSecond">
+            <!-- Return destination: where the vehicle goes once the whole queue is done. Applies
+                 to every mode, so it sits with the always-visible rows. -->
+            <Bitmap profile="fq_settingRow" position="0px -244px">
+                <MultiTextOption profile="fq_settingOption" id="returnOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fq_settingTitle" id="lblReturn" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -282px" id="rowSecond">
                 <MultiTextOption profile="fq_settingOption" id="secondOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblSecond" text="" />
             </Bitmap>
 
-            <Bitmap profile="fq_settingRow" position="0px -282px" id="rowFill">
+            <!-- Fill type and wait point share this slot deliberately: fertilising needs the one,
+                 an unloader the other, and no mode needs both. One slot means no mode ever leaves
+                 a hole in the middle of the panel. -->
+            <Bitmap profile="fq_settingRow" position="0px -320px" id="rowFill">
                 <MultiTextOption profile="fq_settingOption" id="fillOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblFill" text="" />
+            </Bitmap>
+
+            <Bitmap profile="fq_settingRow" position="0px -320px" id="rowWait">
+                <MultiTextOption profile="fq_settingOption" id="waitOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fq_settingTitle" id="lblWait" text="" />
             </Bitmap>
 
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
