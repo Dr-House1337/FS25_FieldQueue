@@ -139,6 +139,11 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnPickTarget", "Choose destination"),
         callback = function() self:openPicker("target") end,
     }
+    self.btnSave = {
+        inputAction = InputAction.FQ_MAP_SAVE,
+        text = txt("fq_savedBtnSave", "Save queue"),
+        callback = function() self:onClickSaveQueue() end,
+    }
     self.btnPickVehicle = {
         inputAction = InputAction.FQ_MAP_PICK_VEHICLE,
         text = txt("fq_mapBtnPickVehicle", "Choose vehicle"),
@@ -264,6 +269,7 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     end
     if #self.queue > 0 then
         table.insert(buttons, self.btnRemove)
+        table.insert(buttons, self.btnSave)
         table.insert(buttons, self.btnStart)
     end
     return buttons
@@ -632,6 +638,46 @@ end
 function FieldQueueMapFrame:setStatus(text)
     self.status = text
     if self.hint ~= nil then self.hint:setText(text or "") end
+end
+
+-- Save the queue under a name. Implemented on this page rather than the saved-queues page because
+-- this is where a queue is built, and having to change page to keep your work is a poor trade.
+-- The saved page calls the same method.
+function FieldQueueMapFrame:onClickSaveQueue()
+    if #self.queue == 0 then return end
+    local existing = FieldQueueSaved:names()
+    g_gui:showTextInputDialog({
+        text = self.lastSaveName or "",
+        dialogPrompt = i18n("fq_savedPrompt", "Name for this queue"),
+        imePrompt = i18n("fq_savedPrompt", "Name for this queue"),
+        maxCharacters = 40,
+        confirmText = i18n("button_ok", "OK"),
+        target = self,
+        callback = function(_, name, clickOk)
+            if not clickOk or name == nil or name == "" then return end
+            -- Overwriting silently is how someone loses a queue they meant to keep.
+            local clash = false
+            for _, n in ipairs(existing) do if n == name then clash = true end end
+            if clash then
+                g_gui:showYesNoDialog({
+                    text = string.format(i18n("fq_savedOverwriteAsk",
+                        "A queue named '%s' already exists. Replace it?"), name),
+                    callback = function(_, yes)
+                        if yes then self:doSave(name) end
+                    end,
+                    target = self,
+                })
+            else
+                self:doSave(name)
+            end
+        end,
+    })
+end
+
+function FieldQueueMapFrame:doSave(name)
+    FieldQueueSaved:save(name, self.queue)
+    self.lastSaveName = name
+    self:setStatus(string.format(i18n("fq_savedStored", "Saved as '%s'"), name))
 end
 
 --------------------------------------------------------

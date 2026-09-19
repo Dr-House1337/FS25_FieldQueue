@@ -20,6 +20,7 @@ FieldQueueSaved.FILE     = "FieldQueue_Queues.xml"
 FieldQueueSaved.XML_ROOT = "FieldQueueQueues"
 
 FieldQueueSaved.queues = {}   -- name -> array of job tables
+FieldQueueSaved.order  = {}   -- name -> position, so the list keeps the player's own order
 
 local function getPath()
     if g_currentMission == nil or g_currentMission.missionInfo == nil then return nil end
@@ -32,11 +33,33 @@ end
 -- Access
 --------------------------------------------------------
 
+-- Names in the player's own order. Alphabetical would be tidier and less useful: a saved round is
+-- found by where you put it, and the ones used most belong at the top.
 function FieldQueueSaved:names()
     local out = {}
     for name, _ in pairs(self.queues) do table.insert(out, name) end
-    table.sort(out)
+    table.sort(out, function(a, b)
+        local oa = self.order[a] or math.huge
+        local ob = self.order[b] or math.huge
+        if oa ~= ob then return oa < ob end
+        return a < b
+    end)
     return out
+end
+
+-- Move a saved queue up or down the list. Returns its new position.
+function FieldQueueSaved:move(name, delta)
+    local names = self:names()
+    local from
+    for i, n in ipairs(names) do if n == name then from = i end end
+    if from == nil then return nil end
+    local to = from + delta
+    if to < 1 or to > #names then return from end
+    table.remove(names, from)
+    table.insert(names, to, name)
+    self.order = {}
+    for i, n in ipairs(names) do self.order[n] = i end
+    return to
 end
 
 function FieldQueueSaved:get(name)
@@ -61,6 +84,11 @@ function FieldQueueSaved:save(name, jobs)
             courseWidth  = (type(j.courseWidth) == "number") and j.courseWidth or nil,
         })
     end
+    if self.order[name] == nil then
+        local maxOrder = 0
+        for _, o in pairs(self.order) do maxOrder = math.max(maxOrder, o) end
+        self.order[name] = maxOrder + 1
+    end
     self.queues[name] = copy
     FieldQueue.vlog(string.format("[FieldQueue] Queue '%s' saved (%d job(s))", name, #copy))
     return true
@@ -69,6 +97,7 @@ end
 function FieldQueueSaved:delete(name)
     if self.queues[name] == nil then return false end
     self.queues[name] = nil
+    self.order[name] = nil
     return true
 end
 
@@ -82,6 +111,7 @@ local function getSchema()
     local schema = XMLSchema.new("FieldQueueQueues")
     local base = FieldQueueSaved.XML_ROOT .. ".queue(?)"
     schema:register(XMLValueType.STRING, base .. "#name", "Queue name")
+    schema:register(XMLValueType.INT, base .. "#order", "Position in the list")
     local job = base .. ".job(?)"
     schema:register(XMLValueType.STRING, job .. "#fieldKey",     "Field key")
     schema:register(XMLValueType.INT,    job .. "#adMode",       "AutoDrive mode")
@@ -104,6 +134,7 @@ function FieldQueueSaved:store()
     for _, name in ipairs(self:names()) do
         local base = string.format("%s.queue(%d)", self.XML_ROOT, qi)
         xmlFile:setValue(base .. "#name", name)
+        xmlFile:setValue(base .. "#order", self.order[name] or qi + 1)
         for ji, j in ipairs(self.queues[name]) do
             local key = string.format("%s.job(%d)", base, ji - 1)
             xmlFile:setValue(key .. "#fieldKey", j.fieldKey or "")
@@ -134,6 +165,7 @@ function FieldQueueSaved:load()
     end
 
     self.queues = {}
+    self.order = {}
     local qi = 0
     while true do
         local base = string.format("%s.queue(%d)", self.XML_ROOT, qi)
@@ -157,6 +189,7 @@ function FieldQueueSaved:load()
             ji = ji + 1
         end
         self.queues[name] = jobs
+        self.order[name] = xmlFile:getValue(base .. "#order", qi + 1)
         qi = qi + 1
     end
 

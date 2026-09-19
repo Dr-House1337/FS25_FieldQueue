@@ -56,6 +56,69 @@ function FieldQueueSavedFrame:initialize(menu)
         text = txt("fq_savedBtnDelete", "Delete"),
         callback = function() self:onClickDelete() end,
     }
+    -- Start straight from here: picking last season's round and running it is the whole point of
+    -- saving one, and routing that through the map page first would add a step for nothing.
+    self.btnStart = {
+        inputAction = InputAction.FQ_MAP_START,
+        text = txt("fq_savedBtnStart", "Load and start"),
+        callback = function() self:onClickStart() end,
+    }
+    self.btnStop = {
+        inputAction = InputAction.FQ_MAP_START,
+        text = txt("fq_mapBtnStop", "Stop queue"),
+        callback = function() self:onClickStop() end,
+    }
+    self.btnUp = {
+        inputAction = InputAction.FQ_MAP_PICK_TARGET,
+        text = txt("fq_savedBtnUp", "Move up"),
+        callback = function() self:moveSelected(-1) end,
+    }
+    self.btnDown = {
+        inputAction = InputAction.FQ_MAP_PICK_SECOND,
+        text = txt("fq_savedBtnDown", "Move down"),
+        callback = function() self:moveSelected(1) end,
+    }
+end
+
+function FieldQueueSavedFrame:isQueueRunning()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then return false end
+    local q = FieldQueue.queues ~= nil and FieldQueue.queues[vehicle] or nil
+    return q ~= nil and q.isRunning == true
+end
+
+function FieldQueueSavedFrame:moveSelected(delta)
+    local name = self.names[self.selected]
+    if name == nil then return end
+    local to = FieldQueueSaved:move(name, delta)
+    if to ~= nil then
+        self.selected = to
+        self:refresh()
+        if self.savedList ~= nil then self.savedList:setSelectedIndex(to) end
+    end
+end
+
+function FieldQueueSavedFrame:onClickStop()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then return end
+    FieldQueue:stopQueue(vehicle)
+    self:refresh()
+end
+
+-- Load AND start. Loading alone still puts it on the map page for editing; this is the shortcut
+-- for the case where the saved round is already right.
+function FieldQueueSavedFrame:onClickStart()
+    local mapPage = self.fqMenu ~= nil and self.fqMenu.pageMap or nil
+    if mapPage == nil then return end
+    if self.fqMenu:getCurrentVehicle() == nil then
+        if self.savedHint ~= nil then
+            self.savedHint:setText(i18n("fq_savedNoVehicle",
+                "No working vehicle - choose one on the map page first"))
+        end
+        return
+    end
+    self:onClickLoad()
+    mapPage:onClickStartQueue()
 end
 
 function FieldQueueSavedFrame:getHasCustomMenuButtons()
@@ -70,9 +133,17 @@ function FieldQueueSavedFrame:getMenuButtonInfo()
     if mapPage ~= nil and #(mapPage.queue or {}) > 0 then
         table.insert(buttons, self.btnSave)
     end
+    if self:isQueueRunning() then
+        table.insert(buttons, self.btnStop)
+    end
     if #self.names > 0 then
         table.insert(buttons, self.btnLoad)
         table.insert(buttons, self.btnDelete)
+        table.insert(buttons, self.btnUp)
+        table.insert(buttons, self.btnDown)
+        if not self:isQueueRunning() then
+            table.insert(buttons, self.btnStart)
+        end
     end
     return buttons
 end

@@ -136,5 +136,12 @@
         <text name="fq_setHintFields" text="%d Felder auf dieser Karte, %d mit gefundenem Ziel"/>
         <text name="fq_setHintRadius" text="Ein größerer Radius findet mehr Ziele, trifft aber eher das Nachbarfeld."/>
         <text name="fq_setHintVerbose" text="Schreibt Queue-Details in log.txt. Nützlich beim Melden von Problemen."/>
+        <text name="input_FQ_MAP_SAVE" text="Field Queue: Queue speichern"/>
+        <text name="fq_savedBtnStart" text="Laden und starten"/>
+        <text name="fq_savedBtnUp" text="Nach oben"/>
+        <text name="fq_savedBtnDown" text="Nach unten"/>
+        <text name="fq_savedNoVehicle" text="Kein Arbeitsfahrzeug - zuerst auf der Kartenseite wählen"/>
+        <text name="fq_savedOverwriteAsk" text="Eine Queue namens '%s' existiert bereits. Ersetzen?"/>
+        <text name="fq_savedStored" text="Als '%s' gespeichert"/>
     </texts>
 </l10n>

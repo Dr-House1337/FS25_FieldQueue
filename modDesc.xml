@@ -75,6 +75,7 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
         <action name="FQ_MAP_PICK_TARGET" axisType="HALF" />
         <action name="FQ_MAP_PICK_SECOND" axisType="HALF" />
         <action name="FQ_MAP_PICK_VEHICLE" axisType="HALF" />
+        <action name="FQ_MAP_SAVE"        axisType="HALF" />
         <action name="FQ_MAP_START"       axisType="HALF" />
         <action name="FQ_CONTINUE" axisType="HALF" />
         <action name="FQ_SUPPLY_NEXT" axisType="HALF" />
@@ -99,6 +100,9 @@ Courseplay und AutoDrive müssen installiert und eingerichtet sein.]]></de>
         </actionBinding>
         <actionBinding action="FQ_MAP_PICK_VEHICLE">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_n" />
+        </actionBinding>
+        <actionBinding action="FQ_MAP_SAVE">
+            <binding device="KB_MOUSE_DEFAULT" input="KEY_f" />
         </actionBinding>
         <actionBinding action="FQ_MAP_START">
             <binding device="KB_MOUSE_DEFAULT" input="KEY_return" />

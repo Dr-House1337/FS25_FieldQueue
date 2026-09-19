@@ -136,5 +136,12 @@
         <text name="fq_setHintFields" text="%d fields on this map, %d with a destination found"/>
         <text name="fq_setHintRadius" text="A larger radius finds destinations for more fields, but is likelier to pick a neighbour's."/>
         <text name="fq_setHintVerbose" text="Verbose logging writes queue detail to log.txt. Useful when reporting a problem."/>
+        <text name="input_FQ_MAP_SAVE" text="Field Queue: save queue"/>
+        <text name="fq_savedBtnStart" text="Load and start"/>
+        <text name="fq_savedBtnUp" text="Move up"/>
+        <text name="fq_savedBtnDown" text="Move down"/>
+        <text name="fq_savedNoVehicle" text="No working vehicle - choose one on the map page first"/>
+        <text name="fq_savedOverwriteAsk" text="A queue named '%s' already exists. Replace it?"/>
+        <text name="fq_savedStored" text="Saved as '%s'"/>
     </texts>
 </l10n>
