@@ -236,21 +236,8 @@ end
 function FieldQueueSavedFrame:onClickSave()
     local mapPage = self.fqMenu ~= nil and self.fqMenu.pageMap or nil
     if mapPage == nil or #(mapPage.queue or {}) == 0 then return end
-
-    -- The base game's text dialog, the same one the old menu used for naming a queue.
-    g_gui:showTextInputDialog({
-        text = "",
-        dialogPrompt = i18n("fq_savedPrompt", "Name for this queue"),
-        imePrompt = i18n("fq_savedPrompt", "Name for this queue"),
-        maxCharacters = 40,
-        confirmText = i18n("button_ok", "OK"),
-        target = self,
-        callback = function(_, name, clickOk)
-            if not clickOk or name == nil or name == "" then return end
-            FieldQueueSaved:save(name, mapPage.queue)
-            self:refresh()
-        end,
-    })
+    -- Delegated to the map page so there is one save path, not two that can drift.
+    mapPage:onClickSaveQueue()
 end
 
 function FieldQueueSavedFrame:onClickLoad()
@@ -281,15 +268,18 @@ end
 function FieldQueueSavedFrame:onClickDelete()
     local name = self.names[self.selected]
     if name == nil then return end
-    g_gui:showYesNoDialog({
-        text = string.format(i18n("fq_savedDeleteAsk", "Delete the saved queue '%s'?"), name),
-        callback = function(_, yes)
-            if yes then
-                FieldQueueSaved:delete(name)
-                self.selected = 1
-                self:refresh()
-            end
-        end,
-        target = self,
-    })
+    self._pendingDelete = name
+    YesNoDialog.show(
+        self.onConfirmDelete, self,
+        string.format(i18n("fq_savedDeleteAsk", "Delete the saved queue '%s'?"), name)
+    )
+end
+
+function FieldQueueSavedFrame:onConfirmDelete(clickOk)
+    local name = self._pendingDelete
+    self._pendingDelete = nil
+    if not clickOk or name == nil then return end
+    FieldQueueSaved:delete(name)
+    self.selected = 1
+    self:refresh()
 end

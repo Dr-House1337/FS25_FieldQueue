@@ -331,19 +331,22 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     if self.pickerOpen then
         return { self.btnBack }
     end
-    table.insert(buttons, self.btnPickVehicle)
+    -- ORDER IS PRIORITY. assignMenuButtonInfo fills only as many slots as the menu XML declares
+    -- and silently drops the rest, which is how Save and Start vanished while five pickers
+    -- remained. Most important first; the page still declares enough slots for all of them.
+    if run ~= nil then table.insert(buttons, self.btnRun) end
+    if self.selectedField ~= nil then table.insert(buttons, self.btnAdd) end
+    if #self.queue > 0 then
+        table.insert(buttons, self.btnSave)
+        table.insert(buttons, self.btnRemove)
+    end
     if self.selectedField ~= nil then
-        table.insert(buttons, self.btnAdd)
         table.insert(buttons, self.btnPickTarget)
         if self:currentMode().second ~= nil then
             table.insert(buttons, self.btnPickSecond)
         end
     end
-    if #self.queue > 0 then
-        table.insert(buttons, self.btnRemove)
-        table.insert(buttons, self.btnSave)
-    end
-    if run ~= nil then table.insert(buttons, self.btnRun) end
+    table.insert(buttons, self.btnPickVehicle)
     return buttons
 end
 
@@ -717,33 +720,43 @@ end
 -- The saved page calls the same method.
 function FieldQueueMapFrame:onClickSaveQueue()
     if #self.queue == 0 then return end
-    local existing = FieldQueueSaved:names()
-    g_gui:showTextInputDialog({
-        text = self.lastSaveName or "",
-        dialogPrompt = i18n("fq_savedPrompt", "Name for this queue"),
-        imePrompt = i18n("fq_savedPrompt", "Name for this queue"),
-        maxCharacters = 40,
-        confirmText = i18n("button_ok", "OK"),
-        target = self,
-        callback = function(_, name, clickOk)
-            if not clickOk or name == nil or name == "" then return end
-            -- Overwriting silently is how someone loses a queue they meant to keep.
-            local clash = false
-            for _, n in ipairs(existing) do if n == name then clash = true end end
-            if clash then
-                g_gui:showYesNoDialog({
-                    text = string.format(i18n("fq_savedOverwriteAsk",
-                        "A queue named '%s' already exists. Replace it?"), name),
-                    callback = function(_, yes)
-                        if yes then self:doSave(name) end
-                    end,
-                    target = self,
-                })
-            else
-                self:doSave(name)
-            end
-        end,
-    })
+    -- TextInputDialog.show, NOT g_gui:showTextInputDialog -- the latter does not exist and threw
+    -- "attempt to call missing method". This is the call FieldQueuePDAFrame already uses.
+    TextInputDialog.show(
+        self.onSaveNameEntered,                        -- callback(text, clickOk, args)
+        self,                                          -- target
+        self.lastSaveName or "",                       -- prefilled
+        i18n("fq_savedPrompt", "Name for this queue"),  -- prompt
+        i18n("fq_savedPrompt", "Name for this queue"),  -- IME hint
+        40,                                            -- max characters
+        i18n("fq_savedBtnSave", "Save queue")           -- confirm caption
+    )
+end
+
+function FieldQueueMapFrame:onSaveNameEntered(text, clickOk)
+    if not clickOk or text == nil then return end
+    local name = (text:gsub("^%s*(.-)%s*$", "%1"))
+    if name == "" then return end
+
+    -- Replacing a queue silently is how someone loses one they meant to keep.
+    for _, n in ipairs(FieldQueueSaved:names()) do
+        if n == name then
+            self._pendingSaveName = name
+            YesNoDialog.show(
+                self.onConfirmOverwrite, self,
+                string.format(i18n("fq_savedOverwriteAsk",
+                    "A queue named '%s' already exists. Replace it?"), name)
+            )
+            return
+        end
+    end
+    self:doSave(name)
+end
+
+function FieldQueueMapFrame:onConfirmOverwrite(clickOk)
+    local name = self._pendingSaveName
+    self._pendingSaveName = nil
+    if clickOk and name ~= nil then self:doSave(name) end
 end
 
 function FieldQueueMapFrame:doSave(name)
