@@ -969,6 +969,13 @@ function FieldQueue:stopQueue(vehicle)
     -- Clear our own flags FIRST. Every listener in FieldQueueSpec bails on `not queue.isRunning`,
     -- so stopping AutoDrive and Courseplay below cannot bounce back in as a spurious error or as
     -- an advance to the next job.
+    -- A deliberate stop leaves the queue RESUMABLE at the job it reached, so the next Start
+    -- continues rather than beginning again. This is the same flag a savegame reload sets, so it
+    -- goes through the existing resume path with nothing new to go wrong. Only a queue that was
+    -- actually running is worth resuming; an idle one has nowhere to continue from.
+    if queue.isRunning and #queue.jobs > 0 then
+        queue.resumable = true
+    end
     queue.isRunning = false
     queue.state = FieldQueue.STATE.IDLE
 

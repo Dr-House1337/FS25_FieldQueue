@@ -124,15 +124,12 @@ function FieldQueueMapFrame:setupMenuButtons()
         text = txt("fq_mapBtnRemove", "Remove"),
         callback = function() self:onClickRemoveField() end,
     }
-    self.btnStart = {
+    -- Text is filled in from runAction each time the footer is rebuilt, since it names the job
+    -- the press will act on.
+    self.btnRun = {
         inputAction = InputAction.FQ_MAP_START,
         text = txt("fq_mapBtnStart", "Start queue"),
-        callback = function() self:onClickStartQueue() end,
-    }
-    self.btnStop = {
-        inputAction = InputAction.FQ_MAP_START,
-        text = txt("fq_mapBtnStop", "Stop queue"),
-        callback = function() self:onClickStopQueue() end,
+        callback = function() self:onClickRun() end,
     }
     self.btnPickTarget = {
         inputAction = InputAction.FQ_MAP_PICK_TARGET,
@@ -224,6 +221,75 @@ end
 -- Whether the vehicle this page is acting for is currently running a queue. Drives whether the
 -- footer offers Start or Stop, so the menu can stop a job it started on a vehicle the player is
 -- not sitting in -- which was previously only possible from the console.
+--------------------------------------------------------
+-- What the run button does right now
+--------------------------------------------------------
+
+-- One button, four situations, and the label always says which. Separate Start / Continue / Adopt
+-- buttons would mean three controls of which two are wrong at any moment; a single one that reads
+-- the state cannot be pressed by mistake, provided it names the job it will act on.
+--
+--   stop     a queue is running on this vehicle
+--   continue it was stopped or the savegame was reloaded partway through
+--   adopt    Courseplay is already working, started by hand, and the queue can take it over
+--   start    the ordinary case
+function FieldQueueMapFrame:runAction()
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then return nil end
+    local q = FieldQueue.queues ~= nil and FieldQueue.queues[vehicle] or nil
+
+    if q ~= nil and q.isRunning then
+        return { kind = "stop", label = i18n("fq_mapBtnStop", "Stop queue") }
+    end
+
+    -- Courseplay already working and a queue standing ready to take it over. This is the old
+    -- FQ_CONTINUE keybind's job, surfaced where it can be seen.
+    if q ~= nil and #q.jobs > 0 and vehicle.getIsCpFieldWorkActive ~= nil
+            and vehicle:getIsCpFieldWorkActive() then
+        return {
+            kind = "adopt",
+            index = q.currentJobIndex or 1,
+            label = string.format(i18n("fq_mapBtnAdopt", "Adopt current job (%d/%d)"),
+                q.currentJobIndex or 1, #q.jobs),
+        }
+    end
+
+    if q ~= nil and q.resumable and #q.jobs > 0 then
+        return {
+            kind = "continue",
+            label = string.format(i18n("fq_mapBtnContinue", "Continue (%d/%d)"),
+                q.currentJobIndex or 1, #q.jobs),
+        }
+    end
+
+    if #self.queue > 0 then
+        return { kind = "start", label = i18n("fq_mapBtnStart", "Start queue") }
+    end
+    return nil
+end
+
+function FieldQueueMapFrame:onClickRun()
+    local action = self:runAction()
+    if action == nil then return end
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+
+    if action.kind == "stop" then
+        self:onClickStopQueue()
+    elseif action.kind == "adopt" then
+        FieldQueue:continueFromJob(vehicle, action.index)
+        self:setStatus(action.label)
+        if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
+    elseif action.kind == "continue" then
+        -- startQueue honours `resumable` itself and picks up at currentJobIndex. Going through
+        -- startQueueFromJobs instead would replace the job list and reset that progress, which is
+        -- exactly what must not happen here.
+        FieldQueue:startQueue(vehicle)
+        if self.fqMenu ~= nil then self.fqMenu:exitMenu() end
+    else
+        self:onClickStartQueue()
+    end
+end
+
 function FieldQueueMapFrame:isQueueRunning()
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     if vehicle == nil then return false end
@@ -250,9 +316,15 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     -- Only offer what is actually possible right now: a footer full of actions that do nothing is
     -- worse than a short one. While a queue runs, Stop replaces Start rather than sitting beside
     -- it, since starting again is not a thing you can do to a running queue.
-    if self:isQueueRunning() then
-        table.insert(buttons, self.btnStop)
-        return buttons
+    -- The run action is offered whenever it has something to do, including on a queue restored
+    -- from a savegame that this page never built.
+    local run = self:runAction()
+    if run ~= nil then
+        self.btnRun.text = run.label
+        if run.kind == "stop" then
+            table.insert(buttons, self.btnRun)
+            return buttons
+        end
     end
     -- While the picker is open only its own Back applies: Add or Start pressed over a search list
     -- would act on the editor hidden behind it.
@@ -270,8 +342,8 @@ function FieldQueueMapFrame:getMenuButtonInfo()
     if #self.queue > 0 then
         table.insert(buttons, self.btnRemove)
         table.insert(buttons, self.btnSave)
-        table.insert(buttons, self.btnStart)
     end
+    if run ~= nil then table.insert(buttons, self.btnRun) end
     return buttons
 end
 

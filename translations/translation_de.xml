@@ -143,5 +143,7 @@
         <text name="fq_savedNoVehicle" text="Kein Arbeitsfahrzeug - zuerst auf der Kartenseite wählen"/>
         <text name="fq_savedOverwriteAsk" text="Eine Queue namens '%s' existiert bereits. Ersetzen?"/>
         <text name="fq_savedStored" text="Als '%s' gespeichert"/>
+        <text name="fq_mapBtnContinue" text="Fortsetzen (%d/%d)"/>
+        <text name="fq_mapBtnAdopt" text="Laufenden Job übernehmen (%d/%d)"/>
     </texts>
 </l10n>
