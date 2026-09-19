@@ -21,6 +21,15 @@ FieldQueueMapFrame.NAME = "FieldQueueMapFrame"
 -- fell back to whatever was already stored at the vehicle's width.
 FieldQueueMapFrame.GENERATE = "__generate__"
 
+-- The queue being BUILT, per vehicle. Sitting in a different tractor shows that tractor's draft
+-- (empty if it has none) and switching back shows the first one again, exactly as the running
+-- queues are per vehicle. Only SAVED queues are global. Weak keys, so a sold vehicle's draft is
+-- collected with it rather than pinned for the session.
+FieldQueueMapFrame.draftByVehicle = setmetatable({}, { __mode = "k" })
+-- Draft for "no vehicle at all", so planning on foot with nothing selectable still has somewhere
+-- to put fields.
+FieldQueueMapFrame.draftNoVehicle = {}
+
 -- Last destination chosen per job mode, for the session. An unload point is a silo you use every
 -- time, so remembering it makes the common case need no choice at all. Held on the class, not the
 -- instance, so it survives the frame being rebuilt.
@@ -80,12 +89,44 @@ function FieldQueueMapFrame:initialize(menu)
     -- declare -- a big field really can have four or five entrances.
     self.queueRows = {}
 
-    -- The queue being built here: an ordered list of field KEYS, not names and not jobs. Keys
-    -- survive save/load and are resolved to an AutoDrive marker and a course only at start time,
-    -- so swapping the vehicle or regenerating a course does not invalidate the plan.
-    self.queue      = {}
+    -- self.queue is always the CURRENT vehicle's draft (see bindDraft); it starts on the
+    -- no-vehicle bucket until a vehicle is known.
+    self.queue      = FieldQueueMapFrame.draftNoVehicle
     self.queueIndex = 1
     self:setupMenuButtons()
+end
+
+-- Point self.queue at the draft belonging to `vehicle`, creating it if needed. Called whenever the
+-- vehicle this page acts for changes, so the panel always shows the queue for the tractor you are
+-- actually in.
+function FieldQueueMapFrame:bindDraft(vehicle)
+    local draft
+    if vehicle == nil then
+        draft = FieldQueueMapFrame.draftNoVehicle
+    else
+        draft = FieldQueueMapFrame.draftByVehicle[vehicle]
+        if draft == nil then
+            draft = {}
+            FieldQueueMapFrame.draftByVehicle[vehicle] = draft
+        end
+    end
+    if draft ~= self.queue then
+        self.queue = draft
+        self.queueIndex = math.min(math.max(self.queueIndex or 1, 1), math.max(#draft, 1))
+    end
+end
+
+-- Replace the current vehicle's draft wholesale (loading a saved queue). Goes through the store so
+-- the replacement is what the vehicle shows next time too, not just until the page refreshes.
+function FieldQueueMapFrame:setDraft(jobs)
+    local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+    if vehicle == nil then
+        FieldQueueMapFrame.draftNoVehicle = jobs
+    else
+        FieldQueueMapFrame.draftByVehicle[vehicle] = jobs
+    end
+    self.queue = jobs
+    self.queueIndex = 1
 end
 
 --------------------------------------------------------
@@ -212,6 +253,7 @@ function FieldQueueMapFrame:applyVehiclePick(worldX, worldZ)
         self:setStatus(string.format("%s  (%.0f m)", best:getName(), bestD))
         -- Work width comes from the vehicle, so every course choice has to be reconsidered.
         self.chosenCourseWidth = nil
+        self:bindDraft(best)
         self:refreshPanel()
     end
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
@@ -417,6 +459,7 @@ function FieldQueueMapFrame:onFrameOpen()
         -- Work width comes from the vehicle, so a course variant chosen for the old one is void.
         self.chosenCourseWidth = nil
     end
+    self:bindDraft(self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil)
 
     -- Rebuild from live data every time the page opens: AD markers can be created, custom fields
     -- drawn and courses generated while the menu is closed, and a stale catalogue would silently
@@ -739,7 +782,7 @@ function FieldQueueMapFrame:onClickSaveQueue()
     TextInputDialog.show(
         self.onSaveNameEntered,                        -- callback(text, clickOk, args)
         self,                                          -- target
-        self.lastSaveName or "",                       -- prefilled
+        "",                                            -- always empty: a stale name is a trap
         i18n("fq_savedPrompt", "Name for this queue"),  -- prompt
         i18n("fq_savedPrompt", "Name for this queue"),  -- IME hint
         40,                                            -- max characters

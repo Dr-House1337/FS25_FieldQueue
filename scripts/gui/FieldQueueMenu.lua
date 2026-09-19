@@ -69,20 +69,23 @@ function FieldQueueMenu:initializePages()
 end
 
 function FieldQueueMenu:setupMenuPages()
-    -- Placeholder tab icon. "gui.icon_map" does not exist and logged
-    -- "No slice with ID 'icon_map' found in texture config 'gui'" on every open; this slice is one
-    -- the base game really has. Replace with our own artwork when the menu grows a second page and
-    -- the tab strip starts to matter.
+    -- Tab icons. The map tab keeps uiicon.dds -- the mod's own logo, already shipped and already
+    -- what the old PDA tab showed. Saved and Settings come from gui/tabicons.dds, a generated
+    -- sheet (tools/make-tabicons.py), addressed by UV rectangle: the base game ships no map / save
+    -- / settings slices, so until this all three tabs shared a help-book placeholder.
+    local logo  = Utils.getFilename("uiicon.dds", FieldQueue.MOD_DIR)
+    local sheet = Utils.getFilename("gui/tabicons.dds", FieldQueue.MOD_DIR)
+    local SHEET = { 256, 256 }
     local pages = {
-        { self.pageMap,      function() return true end, "gui.icon_options_help2" },
-        { self.pageSaved,    function() return true end, "gui.icon_options_help2" },
-        { self.pageSettings, function() return true end, "gui.icon_options_help2" },
+        { self.pageMap,      logo,  GuiUtils.getUVs({ 0,   0,   1024, 1024 }) },
+        { self.pageSaved,    sheet, GuiUtils.getUVs({ 128, 0,   128,  128 }, SHEET) },
+        { self.pageSettings, sheet, GuiUtils.getUVs({ 0,   128, 128,  128 }, SHEET) },
     }
     for i, def in ipairs(pages) do
-        local page, predicate, sliceId = unpack(def)
+        local page, file, uvs = unpack(def)
         if page ~= nil then
-            self:registerPage(page, i, predicate)
-            self:addPageTab(page, nil, nil, sliceId)
+            self:registerPage(page, i, function() return true end)
+            self:addPageTab(page, file, uvs)
         end
     end
 end

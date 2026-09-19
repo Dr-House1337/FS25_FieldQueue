@@ -255,8 +255,7 @@ function FieldQueueSavedFrame:onClickLoad()
         for k, v in pairs(j) do c[k] = v end
         table.insert(copy, c)
     end
-    mapPage.queue = copy
-    mapPage.queueIndex = 1
+    mapPage:setDraft(copy)
     mapPage:setStatus(string.format(i18n("fq_savedLoaded", "Loaded '%s' (%d jobs)"), name, #copy))
 
     -- Straight to the map page: a loaded queue still needs a vehicle, and that is chosen there.
