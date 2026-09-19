@@ -150,10 +150,17 @@
     </ThreePartBitmap>
 
     <GUIProfiles>
-        <!-- Panel shell: the base game's side-panel artwork, flipped to the right edge. -->
+        <!-- Panel shell, flipped to the right edge.
+             fs25_secondaryMenuContainerBg paints itself with colorWhite_25 - a 25% WHITE wash,
+             which over a bright satellite map is nearly invisible and left the text sitting on bare
+             terrain. A solid dark fill is what makes a panel read as a panel.
+             Width also exceeds the 420px content by enough to cover the right-anchored selectors,
+             which reach the panel's right edge. -->
         <Profile name="fq_mapPanelBg" extends="fs25_secondaryMenuContainerBg"
                  with="anchorStretchingYRight">
-            <width value="470px" />
+            <width value="500px" />
+            <imageColor value="$preset_colorMainUI_80" />
+            <imageSliceId value="gui.colorPreset" />
         </Profile>
         <Profile name="fq_mapPanelInner" extends="fs25_secondaryMenuContainer"
                  with="anchorStretchingYRight">

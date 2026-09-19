@@ -556,6 +556,15 @@ function FieldQueueFields:getMarkerPositions(vehicle)
     return self.markerPositions
 end
 
+-- Distance from a point to a field's BOUNDARY (0 when inside it). Distance to the centre is the
+-- wrong measure for ranking destinations: on a 20 ha field the centre can be 300 m from an
+-- entrance that is right on the edge.
+function FieldQueueFields:distanceToField(key, x, z, vehicle)
+    local f = self:getField(key, vehicle)
+    if f == nil then return nil end
+    return distToPolygon(f.polygon, x, z)
+end
+
 -- Nearest destination to a point, within maxDist metres. Returns the marker and the distance.
 function FieldQueueFields:getNearestMarker(x, z, vehicle, maxDist)
     local best, bestD = nil, (maxDist or 150)

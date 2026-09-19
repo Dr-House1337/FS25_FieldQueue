@@ -433,11 +433,19 @@ function FieldQueueMapFrame:updateMapHotspots()
         if name == nil then return end
         for _, m in ipairs(positions) do
             if m.name == name then
-                local ok, hs = pcall(function() return AITargetHotspot.new() end)
-                if ok and hs ~= nil then
+                -- Reported rather than swallowed: a pin that silently fails to appear is
+                -- indistinguishable from one drawn off screen, and the first attempt at this did
+                -- exactly that.
+                local ok, err = pcall(function()
+                    local hs = AITargetHotspot.new()
                     hs:setWorldPosition(m.x, m.z)
                     g_currentMission:addMapHotspot(hs)
                     table.insert(self.mapHotspots, hs)
+                end)
+                if not ok and not FieldQueueMapFrame.warnedHotspot then
+                    FieldQueueMapFrame.warnedHotspot = true
+                    print("[FieldQueue] WARNING: could not place a destination pin on the map (" ..
+                        tostring(err) .. "). Destinations will not be marked.")
                 end
                 return
             end
@@ -457,6 +465,19 @@ function FieldQueueMapFrame:clearMapHotspots()
 end
 
 function FieldQueueMapFrame:selectField(field)
+    -- Selecting a DIFFERENT field drops the field-specific choices. Without this, chosenTarget
+    -- survived from the previous field and, because the row also lists every other destination,
+    -- it stayed selected: picking field 15 showed "F-156 (1750 m)". The course choice goes for the
+    -- same reason -- a variant of the old field means nothing for the new one.
+    --
+    -- chosenSecond deliberately does NOT reset: an unload or refill point is infrastructure reused
+    -- across fields, which is the whole point of remembering it.
+    local newKey = field ~= nil and field.key or nil
+    if newKey ~= self.selectedFieldKey then
+        self.selectedFieldKey = newKey
+        self.chosenTarget = nil
+        self.chosenCourseWidth = nil
+    end
     self.selectedField = field
     self:refreshPanel()
     self:updateMapHotspots()
@@ -824,6 +845,17 @@ function FieldQueueMapFrame:openPicker(role)
 
     self:applyPickerFilter("")
     self:setPickerVisible(true)
+
+    -- Without this the box is visible but dead: a TextInput only receives keystrokes while it
+    -- holds focus, and nothing grants that when a panel is swapped in rather than opened as a
+    -- dialog (a dialog gets it from focusInit). Typing must work the instant the picker appears --
+    -- that is the entire point of it.
+    if self.pickSearch ~= nil and FocusManager ~= nil then
+        FocusManager:setFocus(self.pickSearch)
+        if self.pickSearch.onFocusActivate ~= nil then
+            pcall(function() self.pickSearch:onFocusActivate() end)
+        end
+    end
 end
 
 function FieldQueueMapFrame:setPickerVisible(visible)
@@ -959,14 +991,34 @@ function FieldQueueMapFrame:refreshSettings()
                 end
             end
         end
-        -- Then every other destination, nearest the field first, so a field whose automatic match
-        -- is wrong -- or which has none at all -- can still be given one without cycling far.
-        for _, m in ipairs(self:allMarkerNames(vehicle, field.dx, field.dz)) do
+        -- Then everything else, ranked: destinations whose NAME carries this field's number first
+        -- (that is the map's own convention and beats any distance), then by distance to the field
+        -- BOUNDARY rather than its centre -- on a large field the centre can be hundreds of metres
+        -- from an entrance sitting right on the edge.
+        local rest = {}
+        for _, m in ipairs(FieldQueueFields:getMarkerPositions(vehicle)) do
             if not seen[m.name] then
                 seen[m.name] = true
-                table.insert(targetNames, { name = m.name,
-                    label = m.dist ~= nil and string.format("%s  (%.0f m)", m.name, m.dist) or m.name })
+                local d = FieldQueueFields:distanceToField(field.key, m.x, m.z, vehicle)
+                local named = false
+                local n = tonumber(field.name)
+                if n ~= nil then
+                    for token in tostring(m.name):gmatch("%d+") do
+                        if tonumber(token) == n then named = true break end
+                    end
+                end
+                table.insert(rest, { name = m.name, dist = d, named = named })
             end
+        end
+        table.sort(rest, function(a, b)
+            if a.named ~= b.named then return a.named end
+            local da, db = a.dist or math.huge, b.dist or math.huge
+            if da ~= db then return da < db end
+            return a.name < b.name
+        end)
+        for _, m in ipairs(rest) do
+            table.insert(targetNames, { name = m.name,
+                label = m.dist ~= nil and string.format("%s  (%.0f m)", m.name, m.dist) or m.name })
         end
     end
     self.targetChoices = targetNames
