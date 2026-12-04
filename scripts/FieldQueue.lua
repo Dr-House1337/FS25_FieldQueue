@@ -2677,8 +2677,15 @@ function FieldQueue.supplyShouldReload(s)
 end
 
 -- Server, every frame of a supplier's cycle: watch it while it waits at the field to be unloaded
--- (AutoDrive's UnloadAtDestinationTask, at its target, not at a trigger), and send it on with
--- AutoDrive's own "continue" -- what its button does: the delivery ends and it drives to load.
+-- (AutoDrive's UnloadAtDestinationTask, at its target), and send it on with AutoDrive's own
+-- "continue" -- what its button does: the delivery ends, discharge is switched off
+-- (trailerModule:reset) and it drives to load.
+--
+-- That includes AutoDrive unloading by itself into the worker: a digestate tanker pumping into a
+-- slurry tanker counts as "active at a trigger" for as long as it is docked. The first version
+-- left that case out and the supplier stood at the field with 17 % until it was empty
+-- (2026-12-04, Gärreste). A discharge in progress is still never cut off: the level must have been
+-- still for SUPPLY_SETTLE_MS first. Only a bunker silo, which AutoDrive drives through, is excluded.
 function FieldQueue:supplyUpdate(vehicle, queue, dt)
     local ad = vehicle.ad
     if ad == nil or ad.taskModule == nil or ad.stateModule == nil or ad.drivePathModule == nil then return end
@@ -2691,8 +2698,8 @@ function FieldQueue:supplyUpdate(vehicle, queue, dt)
     local waitState = (env.UnloadAtDestinationTask ~= nil and env.UnloadAtDestinationTask.STATE_DRIVING) or 2
     local waiting = task ~= nil and task.taskType == "UnloadAtDestinationTask" and task.state == waitState
         and ad.drivePathModule:isTargetReached()
-        and not (ad.trailerModule ~= nil and ad.trailerModule.isActiveAtTrigger ~= nil
-                 and ad.trailerModule:isActiveAtTrigger())
+        and not (ad.trailerModule ~= nil and ad.trailerModule.isUnloadingToBunkerSilo ~= nil
+                 and ad.trailerModule:isUnloadingToBunkerSilo())
     if not waiting then
         queue.supplyWatch = nil
         return
@@ -2703,11 +2710,17 @@ function FieldQueue:supplyUpdate(vehicle, queue, dt)
     end)
     if not ok or type(level) ~= "number" then return end
 
+    local pct = (type(capacity) == "number" and capacity > 0) and (level * 100 / capacity) or 0
+    local name = vehicle.getFullName ~= nil and vehicle:getFullName() or "supplier"
+
     local w = queue.supplyWatch
     if w == nil or w.task ~= task then
         -- Arrived (a new delivery task): what it brought is the reference for "something taken".
         w = { task = task, arrivalLevel = level, lastLevel = level, stableMs = 0 }
         queue.supplyWatch = w
+        local okSet, setting = pcall(function() return env.AutoDrive.getSetting("unloadFillLevel", vehicle) end)
+        FieldQueue.vlog(string.format("[FieldQueue][SUP] %s at the field with %.0f %%, reloads below %s",
+            name, pct, (okSet and type(setting) == "number") and string.format("%.0f %%", setting * 100) or "?"))
     end
     if math.abs(level - w.lastLevel) > 0.5 then w.stableMs = 0 else w.stableMs = w.stableMs + dt end
     w.lastLevel = level
@@ -2717,9 +2730,10 @@ function FieldQueue:supplyUpdate(vehicle, queue, dt)
         queue.supplyWatch = nil
         local mode = ad.stateModule:getCurrentMode()
         if mode ~= nil and mode.continue ~= nil then
-            local pct = (type(capacity) == "number" and capacity > 0) and (level * 100 / capacity) or 0
-            print(string.format("[FieldQueue] %s: %.0f %% left at the field, below AutoDrive's unload " ..
-                "fill level - going to reload", vehicle:getFullName() or "supplier", pct))
+            local msg = string.format("[FieldQueue] %s: %.0f %% left at the field, below AutoDrive's " ..
+                "unload fill level - going to reload", name, pct)
+            print(msg)
+            if not FieldQueue.DEBUG then FieldQueue.vlog(msg) end   -- to clients with verbose logging
             pcall(function() mode:continue() end)
         end
     end
