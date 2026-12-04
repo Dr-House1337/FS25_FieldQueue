@@ -98,6 +98,7 @@
         <text name="fq_mapLblFill" text="Fill type"/>
         <text name="fq_mapLblSeed" text="Crop"/>
         <text name="fq_mapSeedKeep" text="as set (%s)"/>
+        <text name="fq_mapFillKeep" text="as set in AutoDrive"/>
         <text name="fq_mapLblCourse" text="Course"/>
         <text name="fq_mapRoleUnload" text="Unload at"/>
         <text name="fq_mapRoleFillup" text="Refill at"/>
@@ -174,6 +175,38 @@
         <text name="fq_coursesOriginCaptured" text="captured"/>
         <text name="fq_coursesOriginSynced" text="received"/>
         <text name="fq_coursesOriginLoaded" text="loaded"/>
+        <text name="fq_coursesOriginCp" text="Courseplay"/>
+        <text name="fq_coursesNoField" text="no field"/>
+        <text name="fq_coursesDetailCp" text="%s  |  %.1f m  |  %s  |  Courseplay course, from %s"/>
+        <text name="fq_coursesBtnUpload" text="Upload CP courses"/>
+        <text name="fq_coursesBtnDownload" text="Download CP courses"/>
+        <text name="fq_coursesMpHint" text="Multiplayer: Upload sends your Courseplay courses to the server, Download puts the server's courses into your Courseplay folder."/>
+        <text name="fq_coursesSpHint" text="Your Courseplay courses of this map are listed here automatically; FieldQueue's own are in Courseplay's 'FieldQueue' folder."/>
+        <text name="fq_coursesDeleteCpAsk" text="Delete the server's copy of the Courseplay course '%s'? Your own file stays."/>
+        <text name="fq_mapCourseCp" text="CP: %s  (%.1f m)"/>
+        <text name="fq_mapCourseCpOther" text="CP: %s  (%.1f m) - other width"/>
+        <text name="fq_mapRowCp" text="%.1f m CP"/>
+        <text name="fq_mapCpGone" text="That Courseplay course is gone - pick another"/>
+        <text name="fq_mapCpMissing" text="Courseplay course '%s' not found - choose another for that field"/>
+        <text name="fq_mapCpUnreadable" text="Courseplay course '%s' could not be read"/>
+        <text name="fq_savedCpMissing" text="%d Courseplay course(s) not found, the default is used"/>
+        <text name="fq_cpExportField" text="Field %s"/>
+        <text name="fq_cpServerSuffix" text="(Server)"/>
+        <text name="fq_cpNotSaved" text="Save the game once first - uploaded courses are kept in the savegame"/>
+        <text name="fq_cpUploadNothing" text="Nothing to upload - the server has all %d of your courses"/>
+        <text name="fq_cpUploading" text="Uploading %d course(s)..."/>
+        <text name="fq_cpUploadProgress" text="Uploading... %d %%"/>
+        <text name="fq_cpUploadDone" text="Uploaded %d course(s), %d unchanged"/>
+        <text name="fq_cpUploadStored" text="%d course(s) stored on the server"/>
+        <text name="fq_cpDownloadNothing" text="Nothing to download - you have all %d of the server's courses"/>
+        <text name="fq_cpDownloading" text="Downloading %d course(s)..."/>
+        <text name="fq_cpDownloadProgress" text="Downloading... %d of %d"/>
+        <text name="fq_cpDownloadDone" text="Downloaded %d course(s), %d kept"/>
+        <text name="fq_cpConflictTitle" text="Download Courseplay courses"/>
+        <text name="fq_cpConflictText" text="%d of your courses differ from the server's: %s. What should happen to them?"/>
+        <text name="fq_cpConflictOverwrite" text="Use the server's version"/>
+        <text name="fq_cpConflictKeep" text="Keep mine"/>
+        <text name="fq_cpConflictBoth" text="Keep both (server's as '... (Server)')"/>
         <text name="fq_coursesBtnLoad" text="Load into vehicle"/>
         <text name="fq_coursesLoaded" text="Loaded the %.1f m course for %s onto %s - drive it with Courseplay or edit it there"/>
         <text name="fq_coursesLoadedNotify" text="Course %s loaded onto %s"/>

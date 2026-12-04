@@ -84,13 +84,16 @@ function FQCourseSyncEvent.emptyNew()
     return Event.new(FQCourseSyncEvent_mt)
 end
 
-function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName)
+-- libKey: set when the server answers a request, so a Courseplay course ("cp:...") is filed
+-- under its own key on the client; empty when a client ships a generated course.
+function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName, libKey)
     local self = FQCourseSyncEvent.emptyNew()
     self.vehicle     = vehicle
     self.fieldKey    = fieldKey or ""
     self.workWidth   = workWidth or 0
     self.course      = course
     self.vehicleName = vehicleName or "?"
+    self.libKey      = libKey or ""
     return self
 end
 
@@ -99,6 +102,7 @@ function FQCourseSyncEvent:writeStream(streamId, connection)
     streamWriteString(streamId, self.fieldKey)
     streamWriteFloat32(streamId, self.workWidth)
     streamWriteString(streamId, self.vehicleName)
+    streamWriteString(streamId, self.libKey or "")
     local ok = self.course ~= nil and self.course.writeStream ~= nil
     streamWriteBool(streamId, ok)
     if ok then
@@ -111,6 +115,7 @@ function FQCourseSyncEvent:readStream(streamId, connection)
     self.fieldKey    = streamReadString(streamId)
     self.workWidth   = streamReadFloat32(streamId)
     self.vehicleName = streamReadString(streamId)
+    self.libKey      = streamReadString(streamId)
     if streamReadBool(streamId) then
         local env = FieldQueueFields ~= nil and FieldQueueFields.getCpEnv(self.vehicle) or nil
         if env ~= nil and env.Course ~= nil and env.Course.createFromStream ~= nil then
@@ -135,7 +140,7 @@ function FQCourseSyncEvent:run(connection)
     if self.course == nil or self.fieldKey == "" then return end
     if not g_currentMission:getIsServer() then
         -- Server -> client: a body this client asked for (FQCourseRequestEvent), to look at.
-        FieldQueueCourses:attachBody(self.fieldKey, self.workWidth, self.course)
+        FieldQueueCourses:attachBody(self.fieldKey, self.workWidth, self.course, self.libKey)
         return
     end
     -- The vehicle is passed so the entry learns whether a rake made it (FieldQueueCourses:store).
@@ -184,9 +189,12 @@ end
 function FQCourseRequestEvent:run(connection)
     if not g_currentMission:getIsServer() or self.vehicle == nil or self.libKey == "" then return end
     local entry = FieldQueueCourses.library[self.libKey]
-    if entry == nil or entry.course == nil or connection == nil then return end
-    connection:sendEvent(FQCourseSyncEvent.new(self.vehicle, entry.fieldKey, entry.workWidth,
-        entry.course, entry.vehicleName))
+    if entry == nil or connection == nil then return end
+    -- A Courseplay course is read from its file on first use.
+    local course = FieldQueueCourses:bodyOf(self.libKey, self.vehicle)
+    if course == nil then return end
+    connection:sendEvent(FQCourseSyncEvent.new(self.vehicle, entry.fieldKey or "", entry.workWidth,
+        course, entry.vehicleName, self.libKey))
 end
 
 ------------------------------------------------------------
@@ -269,9 +277,17 @@ function FQStartFromJobsEvent:run(connection)
     -- cannot connect them to the jobs asking for them.
     for _, j in ipairs(self.jobs) do
         if j.cpCourseName ~= nil and j.cpCourseName ~= "" and j.fieldKey ~= nil then
-            local entry = FieldQueueCourses:get(j.fieldKey, j.courseWidth or 0)
-            if entry ~= nil and entry.course ~= nil then
-                FieldQueue.courses[j.cpCourseName] = entry.course
+            -- By the name the job gives: a Courseplay course ("cp:...") is not the generated one
+            -- of the same width on that field, and is read from its file here.
+            local course
+            if FieldQueueCourses.library[j.cpCourseName] ~= nil then
+                course = FieldQueueCourses:bodyOf(j.cpCourseName, self.vehicle)
+            elseif not FieldQueueCourses.isCpKey(j.cpCourseName) then
+                local entry = FieldQueueCourses:get(j.fieldKey, j.courseWidth or 0)
+                course = entry ~= nil and entry.course or nil
+            end
+            if course ~= nil then
+                FieldQueue.courses[j.cpCourseName] = course
             end
         end
     end
@@ -1025,6 +1041,7 @@ function FQNet.writeSavedJobs(streamId, jobs)
         streamWriteString(streamId, j.adReturnName or "")
         streamWriteString(streamId, j.seedFruit or "")
         streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
+        streamWriteString(streamId, j.cpCourse or "")
     end
 end
 
@@ -1042,6 +1059,7 @@ function FQNet.readSavedJobs(streamId)
             adReturnName = optString(streamReadString(streamId)),
             seedFruit    = optString(streamReadString(streamId)),
             courseWidth  = streamReadFloat32(streamId),
+            cpCourse     = optString(streamReadString(streamId)),
         }
         if j.courseWidth == 0 then j.courseWidth = nil end
         table.insert(jobs, j)
@@ -1094,6 +1112,16 @@ function FQNet.writeCourseCatalog(streamId)
         streamWriteInt32(streamId, e.savedDay or 0)
         streamWriteInt32(streamId, e.waypoints or 0)
         streamWriteBool(streamId, e.windrower == true)
+        -- Where the course is as a Courseplay file, and the hash of that file: what upload and
+        -- download compare (FieldQueueCpSync). For FieldQueue's own courses, their file in
+        -- Courseplay's "FieldQueue" folder.
+        if e.origin == "courseplay" then
+            streamWriteString(streamId, e.path or "")
+            streamWriteString(streamId, e.hash or "")
+        else
+            streamWriteString(streamId, e.exportPath or "")
+            streamWriteString(streamId, e.exportHash or "")
+        end
     end
 end
 
@@ -1111,6 +1139,14 @@ function FQNet.readCourseCatalog(streamId)
             waypoints   = streamReadInt32(streamId),
             windrower   = streamReadBool(streamId),
         })
+        local e = out[#out]
+        local path, hash = streamReadString(streamId), streamReadString(streamId)
+        if e.fieldKey == "" then e.fieldKey = nil end
+        if e.origin == "courseplay" then
+            e.path, e.hash = path, hash
+        else
+            e.exportPath, e.exportHash = optString(path), optString(hash)
+        end
     end
     return out
 end
@@ -1310,6 +1346,103 @@ function FQLoadLibraryCourseEvent:run(connection)
             or string.format(g_i18n:getText("fq_coursesLoadFailed"), tostring(err))
         connection:sendEvent(FQNotifyEvent.new(text))
     end
+end
+
+------------------------------------------------------------
+-- FQCpFileEvent  (both ways)
+-- One piece of a Courseplay course file, as text (FieldQueueCpSync). Client -> server: an
+-- upload; server -> client: a download the client asked for. A file goes in pieces of
+-- FieldQueueCpSync.CHUNK_BYTES, a few per frame, so a big course does not arrive as one huge
+-- message. batchLast marks the last piece of an upload.
+------------------------------------------------------------
+FQCpFileEvent = {}
+FQCpFileEvent_mt = Class(FQCpFileEvent, Event)
+InitEventClass(FQCpFileEvent, "FQCpFileEvent")
+
+function FQCpFileEvent.emptyNew()
+    return Event.new(FQCpFileEvent_mt)
+end
+
+function FQCpFileEvent.new(path, target, part, parts, text, fieldKey, batchLast)
+    local self = FQCpFileEvent.emptyNew()
+    self.path      = path or ""
+    self.target    = target or path or ""
+    self.part      = part or 1
+    self.parts     = parts or 1
+    self.text      = text or ""
+    self.fieldKey  = fieldKey or ""
+    self.batchLast = batchLast == true
+    return self
+end
+
+function FQCpFileEvent:writeStream(streamId, connection)
+    streamWriteString(streamId, self.path)
+    streamWriteString(streamId, self.target)
+    streamWriteInt32(streamId, self.part)
+    streamWriteInt32(streamId, self.parts)
+    streamWriteString(streamId, self.text)
+    streamWriteString(streamId, self.fieldKey)
+    streamWriteBool(streamId, self.batchLast)
+end
+
+function FQCpFileEvent:readStream(streamId, connection)
+    self.path      = streamReadString(streamId)
+    self.target    = streamReadString(streamId)
+    self.part      = streamReadInt32(streamId)
+    self.parts     = streamReadInt32(streamId)
+    self.text      = streamReadString(streamId)
+    self.fieldKey  = streamReadString(streamId)
+    self.batchLast = streamReadBool(streamId)
+    self:run(connection)
+end
+
+function FQCpFileEvent:run(connection)
+    if self.parts < 1 or self.part < 1 or self.part > self.parts or self.parts > 4096 then return end
+    if g_currentMission:getIsServer() then
+        FieldQueueCpSync:receiveUpload(connection, self)
+    else
+        FieldQueueCpSync:receiveDownload(self)
+    end
+end
+
+------------------------------------------------------------
+-- FQCpDownloadRequestEvent  (client -> server)
+-- "Send me these courses": { path = on the server, target = where it goes on the client }.
+------------------------------------------------------------
+FQCpDownloadRequestEvent = {}
+FQCpDownloadRequestEvent_mt = Class(FQCpDownloadRequestEvent, Event)
+InitEventClass(FQCpDownloadRequestEvent, "FQCpDownloadRequestEvent")
+
+function FQCpDownloadRequestEvent.emptyNew()
+    return Event.new(FQCpDownloadRequestEvent_mt)
+end
+
+function FQCpDownloadRequestEvent.new(items)
+    local self = FQCpDownloadRequestEvent.emptyNew()
+    self.items = items or {}
+    return self
+end
+
+function FQCpDownloadRequestEvent:writeStream(streamId, connection)
+    streamWriteInt32(streamId, #self.items)
+    for _, it in ipairs(self.items) do
+        streamWriteString(streamId, it.path or "")
+        streamWriteString(streamId, it.target or it.path or "")
+    end
+end
+
+function FQCpDownloadRequestEvent:readStream(streamId, connection)
+    local n = streamReadInt32(streamId)
+    self.items = {}
+    for _ = 1, n do
+        table.insert(self.items, { path = streamReadString(streamId), target = streamReadString(streamId) })
+    end
+    self:run(connection)
+end
+
+function FQCpDownloadRequestEvent:run(connection)
+    if not g_currentMission:getIsServer() or connection == nil then return end
+    FieldQueueCpSync:queueDownload(connection, self.items)
 end
 
 ------------------------------------------------------------

@@ -185,12 +185,12 @@ local function loadCpCourseForJob(vehicle, cpCourseName)
         vehicle:setFieldWorkCourse(FieldQueue.courses[cpCourseName])
         return true
     elseif FieldQueueCourses ~= nil and FieldQueueCourses.library[cpCourseName] ~= nil
-            and FieldQueueCourses.library[cpCourseName].course ~= nil then
+            and FieldQueueCourses:bodyOf(cpCourseName, vehicle) ~= nil then
         -- A library course named by its key, after a reload: the store was read back from the
         -- savegame, but only the map page's start path publishes into FieldQueue.courses, so a
         -- restored queue's resume would otherwise find nothing and wait for a client that never
-        -- comes.
-        vehicle:setFieldWorkCourse(FieldQueueCourses.library[cpCourseName].course)
+        -- comes. A Courseplay course ("cp:...") is read from its file here on first use.
+        vehicle:setFieldWorkCourse(FieldQueueCourses:bodyOf(cpCourseName, vehicle))
         return true
     end
     -- Expected (not an error) on a dedicated server: the course files live on the clients, so the
@@ -1107,8 +1107,14 @@ function FieldQueue.draftFromJobs(jobs)
     end
     for _, job in ipairs(jobs or {}) do
         local key, width = FieldQueue.jobFieldInfo(job)
+        -- A job driving one of Courseplay's own courses names it "cp:<path>"
+        -- (FieldQueueCourses.CP_PREFIX); the page keeps the path.
+        local name = job.cpCourseName
+        local cpCourse = (type(name) == "string" and name:sub(1, 3) == "cp:" and #name > 3)
+            and name:sub(4) or nil
         if key ~= nil then
             table.insert(out, {
+                cpCourse     = cpCourse,
                 fieldKey     = key,
                 adMode       = job.adMode or 1,
                 adTargetName = opt(job.adTargetName),
@@ -2646,6 +2652,79 @@ function FieldQueue:startSupplier(vehicle, queue, job)
     self:broadcastQueueState(vehicle)
 end
 
+-- A supplier waiting at its field goes to reload once it is below AutoDrive's "unload fill level"
+-- (2026-12-04). AutoDrive itself waits there until the trailer is EMPTY, so a supplier with a
+-- remainder too small for another full refill of the worker stood at the field for it. The same
+-- setting already decides in the fertilize mode whether a spreader refills between fields or goes
+-- on (AutoDrive's LoadMode: "filledToUnload"); here it decides the same thing the other way round.
+-- 0 % keeps the old behaviour (until empty), because then every non-empty trailer counts as filled.
+--
+-- Two guards: it only leaves when something was taken since it arrived (one that comes back with
+-- little on board must not turn straight round), and only when the level has been still for a
+-- moment (not in the middle of an overload).
+FieldQueue.SUPPLY_SETTLE_MS = 5000
+
+-- Pure: should a supplier waiting at its field leave to reload now?
+--   s = { waiting, fillLevel, capacity, filledToUnload, arrivalLevel, stableMs }
+function FieldQueue.supplyShouldReload(s)
+    if s == nil or not s.waiting then return false end
+    if s.fillLevel == nil or s.fillLevel <= 0.1 then return false end   -- empty: AutoDrive goes itself
+    if s.filledToUnload then return false end                           -- still enough on board
+    if s.arrivalLevel == nil then return false end
+    local taken = s.arrivalLevel - s.fillLevel
+    if taken < math.max(1, 0.001 * (s.capacity or 0)) then return false end
+    return (s.stableMs or 0) >= FieldQueue.SUPPLY_SETTLE_MS
+end
+
+-- Server, every frame of a supplier's cycle: watch it while it waits at the field to be unloaded
+-- (AutoDrive's UnloadAtDestinationTask, at its target, not at a trigger), and send it on with
+-- AutoDrive's own "continue" -- what its button does: the delivery ends and it drives to load.
+function FieldQueue:supplyUpdate(vehicle, queue, dt)
+    local ad = vehicle.ad
+    if ad == nil or ad.taskModule == nil or ad.stateModule == nil or ad.drivePathModule == nil then return end
+    local env = getAdEnv(vehicle)
+    if env == nil or env.AutoDrive == nil or env.AutoDrive.getAllUnits == nil
+            or env.AutoDrive.getAllFillLevels == nil then
+        return
+    end
+    local task = ad.taskModule.activeTask
+    local waitState = (env.UnloadAtDestinationTask ~= nil and env.UnloadAtDestinationTask.STATE_DRIVING) or 2
+    local waiting = task ~= nil and task.taskType == "UnloadAtDestinationTask" and task.state == waitState
+        and ad.drivePathModule:isTargetReached()
+        and not (ad.trailerModule ~= nil and ad.trailerModule.isActiveAtTrigger ~= nil
+                 and ad.trailerModule:isActiveAtTrigger())
+    if not waiting then
+        queue.supplyWatch = nil
+        return
+    end
+    local ok, level, capacity, filledToUnload = pcall(function()
+        local trailers = env.AutoDrive.getAllUnits(vehicle)
+        return env.AutoDrive.getAllFillLevels(trailers)
+    end)
+    if not ok or type(level) ~= "number" then return end
+
+    local w = queue.supplyWatch
+    if w == nil or w.task ~= task then
+        -- Arrived (a new delivery task): what it brought is the reference for "something taken".
+        w = { task = task, arrivalLevel = level, lastLevel = level, stableMs = 0 }
+        queue.supplyWatch = w
+    end
+    if math.abs(level - w.lastLevel) > 0.5 then w.stableMs = 0 else w.stableMs = w.stableMs + dt end
+    w.lastLevel = level
+
+    if FieldQueue.supplyShouldReload({ waiting = true, fillLevel = level, capacity = capacity,
+            filledToUnload = filledToUnload, arrivalLevel = w.arrivalLevel, stableMs = w.stableMs }) then
+        queue.supplyWatch = nil
+        local mode = ad.stateModule:getCurrentMode()
+        if mode ~= nil and mode.continue ~= nil then
+            local pct = (type(capacity) == "number" and capacity > 0) and (level * 100 / capacity) or 0
+            print(string.format("[FieldQueue] %s: %.0f %% left at the field, below AutoDrive's unload " ..
+                "fill level - going to reload", vehicle:getFullName() or "supplier", pct))
+            pcall(function() mode:continue() end)
+        end
+    end
+end
+
 -- The worker is driven manually but still carries an AD destination; that selected marker is the
 -- pairing key. AD syncs it client->server, so the server reads the player's current selection.
 function FieldQueue:getVehicleAdTargetName(vehicle)
@@ -2910,8 +2989,12 @@ function FieldQueue.draftUnchangedPrefix(draft, jobs)
             and same(d.adWaitName, l.adWaitName)
             and same(d.seedFruit, l.seedFruit)
             and (d.adTargetName == nil or d.adTargetName == l.adTargetName)
-        if ok and d.courseWidth ~= nil then
-            ok = type(d.courseWidth) == "number" and l.courseWidth ~= nil
+        -- A Courseplay course is chosen by its path; a stored variant by its width, and only a
+        -- generated or captured one, never a Courseplay course that happens to share the width.
+        if ok and d.cpCourse ~= nil then
+            ok = d.cpCourse == l.cpCourse
+        elseif ok and d.courseWidth ~= nil then
+            ok = l.cpCourse == nil and type(d.courseWidth) == "number" and l.courseWidth ~= nil
                 and math.abs(d.courseWidth - l.courseWidth) < 0.05
         end
         if not ok then break end

@@ -577,6 +577,9 @@ function FieldQueueSpec:onUpdate(dt)
             elseif queue.adWaitTime > 30000 then
                 FieldQueue:handleError(self, g_i18n:getText("fq_errAdStoppedSupply"))
             end
+        else
+            -- At the field: below AutoDrive's unload fill level it goes to reload (FieldQueue:supplyUpdate).
+            FieldQueue:supplyUpdate(self, queue, dt)
         end
         return
     end

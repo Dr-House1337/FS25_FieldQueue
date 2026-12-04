@@ -87,6 +87,8 @@ function FieldQueueSaved:save(name, jobs, crewDump)
             -- Only a deliberately chosen variant is kept; "generate" is a decision to remake the
             -- course, and re-running it later should generate for whatever vehicle is used then.
             courseWidth  = (type(j.courseWidth) == "number") and j.courseWidth or nil,
+            -- One of Courseplay's own courses, by its path ("Feld 045/24m").
+            cpCourse     = j.cpCourse,
         })
     end
     if self.order[name] == nil then
@@ -161,6 +163,7 @@ local function getSchema()
     schema:register(XMLValueType.STRING, job .. "#adReturnName", "Return destination")
     schema:register(XMLValueType.STRING, job .. "#seedFruit",    "Crop for a sowing machine")
     schema:register(XMLValueType.FLOAT,  job .. "#courseWidth",  "Chosen course width")
+    schema:register(XMLValueType.STRING, job .. "#cpCourse",     "Chosen Courseplay course (its path)")
     xmlSchema = schema
     return xmlSchema
 end
@@ -188,6 +191,7 @@ function FieldQueueSaved:store()
             if j.adReturnName ~= nil then xmlFile:setValue(key .. "#adReturnName", j.adReturnName) end
             if j.seedFruit    ~= nil then xmlFile:setValue(key .. "#seedFruit",    j.seedFruit) end
             if j.courseWidth  ~= nil then xmlFile:setValue(key .. "#courseWidth",  j.courseWidth) end
+            if j.cpCourse     ~= nil then xmlFile:setValue(key .. "#cpCourse",     j.cpCourse) end
         end
         qi = qi + 1
     end
@@ -235,6 +239,7 @@ function FieldQueueSaved:load()
                 adReturnName = xmlFile:getValue(key .. "#adReturnName"),
                 seedFruit    = xmlFile:getValue(key .. "#seedFruit"),
                 courseWidth  = xmlFile:getValue(key .. "#courseWidth"),
+                cpCourse     = xmlFile:getValue(key .. "#cpCourse"),
             })
             ji = ji + 1
         end

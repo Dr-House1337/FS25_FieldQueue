@@ -54,6 +54,19 @@ function FieldQueueCourses.libKey(fieldKey, workWidth)
     return string.format("%s@%.1f", tostring(fieldKey), w)
 end
 
+-- Courseplay's own saved courses live in the library under their Courseplay path, "cp:Feld
+-- 045/24m" (see FieldQueueCpSync.lua). Not keyed by field and width: a player may well have two
+-- courses of one width on one field, and the path is what they know a course by.
+FieldQueueCourses.CP_PREFIX = "cp:"
+
+function FieldQueueCourses.cpKey(path)
+    return FieldQueueCourses.CP_PREFIX .. tostring(path)
+end
+
+function FieldQueueCourses.isCpKey(key)
+    return type(key) == "string" and key:sub(1, #FieldQueueCourses.CP_PREFIX) == FieldQueueCourses.CP_PREFIX
+end
+
 -- Accept "12", "game:12" or "custom:Nordfeld" so console use stays short. Returns nil when the
 -- field does not exist, rather than inventing a key nothing can resolve later.
 function FieldQueueCourses.resolveFieldKey(input, vehicle)
@@ -111,8 +124,22 @@ end
 -- (the widest course a rake has driven there), for everything else its own width. Returns that
 -- width and the stored entry, which is nil when the course is still to be generated -- and then
 -- the width is always the vehicle's own, the width generation uses.
+--
+-- A Courseplay course of the vehicle's own width comes first: it is one the player made and saved
+-- for this field, which is exactly what "no need to generate in single player" asks for
+-- (2026-12-04). Of several, the first by path.
 function FieldQueueCourses:defaultFor(fieldKey, vehicle)
     local width = self.getWorkWidth(vehicle)
+    if fieldKey ~= nil and width ~= nil then
+        local best = nil
+        for _, e in ipairs(self:getVariants(fieldKey)) do
+            if e.origin == "courseplay" and math.abs((e.workWidth or 0) - width) < 0.05
+                    and (best == nil or tostring(e.path) < tostring(best.path)) then
+                best = e
+            end
+        end
+        if best ~= nil then return best.workWidth, best end
+    end
     if fieldKey ~= nil and self.picksUpWindrows(vehicle) then
         for _, e in ipairs(self:getVariants(fieldKey)) do   -- widest first
             if e.windrower and (width == nil or e.workWidth > width + 0.05) then
@@ -141,9 +168,27 @@ function FieldQueueCourses:getVariants(fieldKey)
     end
     table.sort(out, function(a, b)
         if a.workWidth ~= b.workWidth then return a.workWidth > b.workWidth end
-        return (a.name or "") < (b.name or "")
+        return tostring(a.path or a.libKey or "") < tostring(b.path or b.libKey or "")
     end)
     return out
+end
+
+-- A library course's waypoints where they can be had here: in memory, or for a Courseplay course
+-- read from its file on first use (on the server, and in single player). nil on a client, which
+-- asks for it instead (ensureBody).
+function FieldQueueCourses:bodyOf(libKey, vehicle)
+    local entry = self.library[libKey]
+    if entry == nil then return nil end
+    if entry.course ~= nil then return entry.course end
+    if entry.file == nil or FieldQueueCpSync == nil then return nil end
+    local course, err = FieldQueueCpSync.loadCourse(entry.file, entry.path, vehicle)
+    if course == nil then
+        print(string.format("[FieldQueue] Courseplay course '%s' could not be read: %s",
+            tostring(entry.path), tostring(err)))
+        return nil
+    end
+    entry.course = course
+    return course
 end
 
 -- Provenance is stored, not just the numbers: a bare list of widths gives the player no way to
@@ -166,13 +211,17 @@ function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin)
     self.library[key] = entry
     FieldQueue.vlog(string.format("[FieldQueue] Course stored: %s (%d wp, %s, %s)",
         key, entry.waypoints, entry.vehicleName, entry.origin))
+    -- Into Courseplay's "FieldQueue" folder in single player; its file hash on a server.
+    if FieldQueueCpSync ~= nil then FieldQueueCpSync:onStored(entry) end
     self:changed(nil)
     return entry
 end
 
 function FieldQueueCourses:remove(libKey)
-    if self.library[libKey] == nil then return false end
+    local entry = self.library[libKey]
+    if entry == nil then return false end
     self.library[libKey] = nil
+    if FieldQueueCpSync ~= nil then FieldQueueCpSync:onRemoved(entry) end
     self:changed(libKey)
     return true
 end
@@ -231,9 +280,11 @@ end
 -- A body the server sent on request (see ensureBody). Attached to the catalogue entry, or filed
 -- as a new one if the catalogue has moved on meanwhile; either way marked as the server's, so it
 -- is never shipped back and is dropped when the server's entry changes.
-function FieldQueueCourses:attachBody(fieldKey, workWidth, course)
+-- libKey names the entry when the server sent it (a Courseplay course is not keyed by field and
+-- width); without it the key is rebuilt from field and width as before.
+function FieldQueueCourses:attachBody(fieldKey, workWidth, course, libKey)
     if fieldKey == nil or workWidth == nil or course == nil then return end
-    local key = self.libKey(fieldKey, workWidth)
+    local key = (libKey ~= nil and libKey ~= "") and libKey or self.libKey(fieldKey, workWidth)
     local entry = self.library[key]
     if entry == nil then
         entry = {
@@ -258,8 +309,8 @@ function FieldQueueCourses:ensureBody(libKey, vehicle)
     local entry = self.library[libKey]
     if entry == nil then return nil end
     if entry.course ~= nil then return entry.course end
+    if g_currentMission == nil or g_currentMission:getIsServer() then return self:bodyOf(libKey, vehicle) end
     if entry.bodyRequested then return nil end
-    if g_currentMission == nil or g_currentMission:getIsServer() then return nil end
     if g_client == nil or FQCourseRequestEvent == nil or vehicle == nil then return nil end
     entry.bodyRequested = true
     g_client:getServerConnection():sendEvent(FQCourseRequestEvent.new(vehicle, libKey))
@@ -325,11 +376,11 @@ function FieldQueueCourses:loadIntoVehicle(libKey, vehicle)
         end
         return false, "no connection to the server"
     end
-    local entry = self.library[libKey]
-    if entry == nil or entry.course == nil then return false, "course is not in the library" end
+    local body = self:bodyOf(libKey, vehicle)
+    if body == nil then return false, "course is not in the library" end
     if vehicle.setFieldWorkCourse == nil then return false, "vehicle has no Courseplay" end
     local ok, err = pcall(function()
-        local course = entry.course
+        local course = body
         if course.copy ~= nil then course = course:copy(vehicle) end
         vehicle:setFieldWorkCourse(course)
     end)
@@ -590,7 +641,9 @@ function FieldQueueCourses:save(vehicle)
 
     local i, saved = 0, 0
     for _, entry in pairs(self.library) do
-        if entry.course ~= nil and entry.course.saveToXml ~= nil then
+        -- Courseplay's own courses are files (Courseplay's folder, or the savegame copy of the
+        -- uploaded ones) and are read from there; only FieldQueue's own go into this store.
+        if entry.origin ~= "courseplay" and entry.course ~= nil and entry.course.saveToXml ~= nil then
             local base = string.format("%s.course(%d)", self.XML_ROOT, i)
             xmlFile:setValue(base .. "#fieldKey",    entry.fieldKey)
             xmlFile:setValue(base .. "#workWidth",   entry.workWidth)
@@ -697,6 +750,9 @@ function FieldQueueCoursesRegister:update(dt)
     if FieldQueueCourses.loadPending and FieldQueueFields.getCpEnv(nil) ~= nil then
         FieldQueueCourses.loadPending = false
         FieldQueueCourses:load(nil)
+        -- Courseplay's courses join the library (single player: its folder; server: the
+        -- uploaded copies), whether or not a store was found.
+        if FieldQueueCpSync ~= nil then FieldQueueCpSync:afterLibraryLoad() end
     end
     FieldQueueCourses:updateGeneration(dt)
 end
@@ -708,6 +764,7 @@ addModEventListener(FieldQueueCoursesRegister)
 local function onSaveMission(missionInfo)
     if missionInfo ~= nil and missionInfo.isValid then
         FieldQueueCourses:save(nil)
+        if FieldQueueCpSync ~= nil then FieldQueueCpSync:onSave(missionInfo) end
     end
 end
 FSCareerMissionInfo.saveToXMLFile =

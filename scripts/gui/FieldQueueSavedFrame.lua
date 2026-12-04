@@ -255,11 +255,15 @@ function FieldQueueSavedFrame:onClickLoad()
         for k, v in pairs(j) do c[k] = v end
         table.insert(copy, c)
     end
-    local reset, width = mapPage:setDraft(copy)
+    local reset, width, missing = mapPage:setDraft(copy)
     local status = string.format(i18n("fq_savedLoaded", "Loaded '%s' (%d jobs)"), name, #copy)
     if reset ~= nil and reset > 0 and width ~= nil then
         status = status .. " - " .. string.format(i18n("fq_savedWidthReset",
             "%d course width(s) of another vehicle replaced by this vehicle's %.1f m"), reset, width)
+    end
+    if missing ~= nil and missing > 0 then
+        status = status .. " - " .. string.format(i18n("fq_savedCpMissing",
+            "%d Courseplay course(s) not found, the default is used"), missing)
     end
     mapPage:setStatus(status)
 

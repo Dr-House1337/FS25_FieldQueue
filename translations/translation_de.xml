@@ -98,6 +98,7 @@
         <text name="fq_mapLblFill" text="Füllgut"/>
         <text name="fq_mapLblSeed" text="Fruchtart"/>
         <text name="fq_mapSeedKeep" text="wie eingestellt (%s)"/>
+        <text name="fq_mapFillKeep" text="wie in AutoDrive eingestellt"/>
         <text name="fq_mapLblCourse" text="Kurs"/>
         <text name="fq_mapRoleUnload" text="Abladen bei"/>
         <text name="fq_mapRoleFillup" text="Befüllen bei"/>
@@ -174,6 +175,38 @@
         <text name="fq_coursesOriginCaptured" text="übernommen"/>
         <text name="fq_coursesOriginSynced" text="empfangen"/>
         <text name="fq_coursesOriginLoaded" text="geladen"/>
+        <text name="fq_coursesOriginCp" text="Courseplay"/>
+        <text name="fq_coursesNoField" text="kein Feld"/>
+        <text name="fq_coursesDetailCp" text="%s  |  %.1f m  |  %s  |  Courseplay-Kurs, von %s"/>
+        <text name="fq_coursesBtnUpload" text="CP-Kurse hochladen"/>
+        <text name="fq_coursesBtnDownload" text="CP-Kurse herunterladen"/>
+        <text name="fq_coursesMpHint" text="Multiplayer: Hochladen schickt deine Courseplay-Kurse an den Server, Herunterladen holt die Kurse des Servers in deinen Courseplay-Ordner."/>
+        <text name="fq_coursesSpHint" text="Deine Courseplay-Kurse dieser Karte stehen hier automatisch; FieldQueues eigene Kurse findest du in Courseplay im Ordner 'FieldQueue'."/>
+        <text name="fq_coursesDeleteCpAsk" text="Die Server-Kopie des Courseplay-Kurses '%s' löschen? Deine eigene Datei bleibt."/>
+        <text name="fq_mapCourseCp" text="CP: %s  (%.1f m)"/>
+        <text name="fq_mapCourseCpOther" text="CP: %s  (%.1f m) - andere Breite"/>
+        <text name="fq_mapRowCp" text="%.1f m CP"/>
+        <text name="fq_mapCpGone" text="Diesen Courseplay-Kurs gibt es nicht mehr - bitte einen anderen wählen"/>
+        <text name="fq_mapCpMissing" text="Courseplay-Kurs '%s' nicht gefunden - für dieses Feld einen anderen wählen"/>
+        <text name="fq_mapCpUnreadable" text="Courseplay-Kurs '%s' konnte nicht gelesen werden"/>
+        <text name="fq_savedCpMissing" text="%d Courseplay-Kurs(e) nicht gefunden, es wird der Standardkurs genommen"/>
+        <text name="fq_cpExportField" text="Feld %s"/>
+        <text name="fq_cpServerSuffix" text="(Server)"/>
+        <text name="fq_cpNotSaved" text="Bitte das Spiel einmal speichern - hochgeladene Kurse liegen im Spielstand"/>
+        <text name="fq_cpUploadNothing" text="Nichts hochzuladen - der Server hat alle %d deiner Kurse"/>
+        <text name="fq_cpUploading" text="Lade %d Kurs(e) hoch..."/>
+        <text name="fq_cpUploadProgress" text="Hochladen... %d %%"/>
+        <text name="fq_cpUploadDone" text="%d Kurs(e) hochgeladen, %d unverändert"/>
+        <text name="fq_cpUploadStored" text="%d Kurs(e) auf dem Server gespeichert"/>
+        <text name="fq_cpDownloadNothing" text="Nichts herunterzuladen - du hast alle %d Kurse des Servers"/>
+        <text name="fq_cpDownloading" text="Lade %d Kurs(e) herunter..."/>
+        <text name="fq_cpDownloadProgress" text="Herunterladen... %d von %d"/>
+        <text name="fq_cpDownloadDone" text="%d Kurs(e) heruntergeladen, %d behalten"/>
+        <text name="fq_cpConflictTitle" text="Courseplay-Kurse herunterladen"/>
+        <text name="fq_cpConflictText" text="%d deiner Kurse sind anders als die des Servers: %s. Was soll mit ihnen passieren?"/>
+        <text name="fq_cpConflictOverwrite" text="Server-Version übernehmen"/>
+        <text name="fq_cpConflictKeep" text="Meine behalten"/>
+        <text name="fq_cpConflictBoth" text="Beide behalten (Server-Version als '... (Server)')"/>
         <text name="fq_coursesBtnLoad" text="In Fahrzeug laden"/>
         <text name="fq_coursesLoaded" text="%.1f m-Kurs für %s in %s geladen - mit Courseplay fahren oder dort bearbeiten"/>
         <text name="fq_coursesLoadedNotify" text="Kurs %s in %s geladen"/>

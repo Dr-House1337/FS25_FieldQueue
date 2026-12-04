@@ -79,9 +79,21 @@ FieldQueueMapFrame.MODES = {
       second = { key = "fq_mapRoleUnload", fallback = "Unload at" } },
     { adMode = 4, key = "fq_modeDuengen",   fallback = "Fertilize",
       second = { key = "fq_mapRoleFillup", fallback = "Refill at" }, needsFillType = true },
+    -- The supplier loads at its source what AutoDrive is told to (PickupAndDeliverMode picks the
+    -- pickup point by fill type). Optional: the first entry leaves AutoDrive's own setting, which is
+    -- what every supplier queue did before the row existed.
     { adMode = 3, key = "fq_modeSupplier",  fallback = "Supplier",
-      second = { key = "fq_mapRoleSource", fallback = "Load at" }, noCourse = true },
+      second = { key = "fq_mapRoleSource", fallback = "Load at" }, noCourse = true,
+      needsFillType = true, fillOptional = true },
 }
+
+-- The fill type a job takes from the rows: only a mode that shows the fill row has one. The row's
+-- last choice outlives a mode change, so without this a supplier set up after a fertilize job
+-- silently carried the fertilizer into AutoDrive.
+function FieldQueueMapFrame.fillFor(mode, chosenFill)
+    if mode == nil or not mode.needsFillType then return nil end
+    return chosenFill
+end
 
 -- Modes no longer offered, kept so a queue that still contains one is labelled rather than blank.
 -- Unloaders are set up on their harvester now (its crew); a stand-alone unloader job from an older
@@ -304,19 +316,32 @@ end
 -- maize chopper loading the swather's round drove the swather's 13.7 m courses (2026-11-01). Such
 -- a width is dropped, so the job takes this vehicle's default (FieldQueueCourses:defaultFor). A
 -- pickup keeps a WIDER one: following the swather's course is exactly what it is for. Returns how
--- many were dropped, and the vehicle's width.
+-- many were dropped, the vehicle's width, and how many chosen Courseplay courses no longer exist
+-- here (deleted, or a single-player choice loaded in a multiplayer game before any upload).
 function FieldQueueMapFrame:setDraft(jobs)
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     local width = FieldQueueCourses.getWorkWidth(vehicle)
     local pickup = FieldQueueCourses.picksUpWindrows(vehicle)
-    local reset = 0
-    if width ~= nil then
-        for _, job in ipairs(jobs) do
-            if type(job.courseWidth) == "number" and not FieldQueueMapFrame.sameWidth(job.courseWidth, width)
-                    and not (pickup and job.courseWidth > width) then
-                job.courseWidth = nil
+    local reset, missing = 0, 0
+    for _, job in ipairs(jobs) do
+        if job.cpCourse ~= nil then
+            local lib = FieldQueueCourses.library or {}
+            local e = FieldQueueCourses.cpKey ~= nil and lib[FieldQueueCourses.cpKey(job.cpCourse)] or nil
+            if e == nil then
+                job.cpCourse, job.courseWidth = nil, nil
+                missing = missing + 1
+            elseif width ~= nil and not FieldQueueMapFrame.sameWidth(e.workWidth, width)
+                    and not (pickup and e.workWidth > width) then
+                job.cpCourse, job.courseWidth = nil, nil
                 reset = reset + 1
+            else
+                job.courseWidth = e.workWidth
             end
+        elseif width ~= nil and type(job.courseWidth) == "number"
+                and not FieldQueueMapFrame.sameWidth(job.courseWidth, width)
+                and not (pickup and job.courseWidth > width) then
+            job.courseWidth = nil
+            reset = reset + 1
         end
     end
     self.editIndex = nil
@@ -330,7 +355,7 @@ function FieldQueueMapFrame:setDraft(jobs)
     self.queueIndex = 1
     self.chosenReturn = FieldQueue.returnOf(jobs)
     self:applyQueueReturn()
-    return reset, width
+    return reset, width, missing
 end
 
 --------------------------------------------------------
@@ -843,6 +868,9 @@ function FieldQueueMapFrame:onFrameOpen()
     local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
     FieldQueueFields:getFields(vehicle)
     FieldQueueFields:resolveMarkers(vehicle)
+    -- Single player: courses saved in Courseplay since the last look are offered now, and ours
+    -- are in Courseplay's "FieldQueue" folder. After the catalogue, which places them on fields.
+    if FieldQueueCpSync ~= nil then FieldQueueCpSync:syncSingleplayer(vehicle) end
 
     self:registerPickKeys()
 
@@ -1035,9 +1063,16 @@ end
 function FieldQueueMapFrame:previewCourse(field, vehicle)
     if field == nil then return nil end
     local choice = self.chosenCourseWidth
+    -- Nothing picked in the row yet: its first entry, the default, is what would be driven.
+    if choice == nil and self.courseChoices ~= nil and self.courseChoices[1] ~= nil then
+        choice = self.courseChoices[1].name
+    end
     if choice == FieldQueueMapFrame.GENERATE then return nil end
     if choice == FieldQueueMapFrame.FROM_VEHICLE then
         return FieldQueueCourses.vehicleLoadedCourse(vehicle)
+    end
+    if FieldQueueCourses.isCpKey(choice) then
+        return FieldQueueCourses:ensureBody(choice, vehicle)
     end
     local width = choice
     if type(width) ~= "number" then width = FieldQueueCourses.getWorkWidth(vehicle) end
@@ -1191,7 +1226,8 @@ function FieldQueueMapFrame:editQueueEntry(index)
     self.chosenFill        = job.fillTypeName
     self.chosenWait        = job.adWaitName
     self.chosenSeed        = job.seedFruit
-    self.chosenCourseWidth = job.courseWidth   -- nil: this vehicle's width, the row's first entry
+    -- nil: this vehicle's default, the row's first entry. A Courseplay course by its key.
+    self.chosenCourseWidth = job.cpCourse ~= nil and FieldQueueCourses.cpKey(job.cpCourse) or job.courseWidth
     -- The mode row. A mode no longer offered (the old stand-alone unloader) cannot be shown there,
     -- so such an entry keeps its mode whatever the row says.
     self.editModeFixed = true
@@ -1209,6 +1245,33 @@ function FieldQueueMapFrame:editQueueEntry(index)
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
 end
 
+-- What the course row's choice means for a job on this field: the width it drives at and, for one
+-- of Courseplay's own courses, its path. "Vehicle's loaded course" is filed into the library NOW --
+-- by start time the vehicle could be holding something else. Returns nil, nil, error on failure.
+function FieldQueueMapFrame:resolveCourseChoice(fieldKey, mode)
+    local choice = self.chosenCourseWidth
+    if mode.noCourse then return nil, nil end
+    if FieldQueueCourses.isCpKey(choice) then
+        local e = FieldQueueCourses.library[choice]
+        if e == nil then
+            return nil, nil, i18n("fq_mapCpGone", "That Courseplay course is gone - pick another")
+        end
+        return e.workWidth, e.path
+    end
+    if choice == FieldQueueMapFrame.FROM_VEHICLE then
+        local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+        local entry, err = FieldQueueCourses:captureFromVehicle(fieldKey, vehicle)
+        if entry == nil then
+            return nil, nil, string.format(i18n("fq_mapCaptureFailed",
+                "Could not take the vehicle's course: %s"), tostring(err))
+        end
+        FieldQueueCourses:pushToServer(entry, vehicle)   -- no-op on the server
+        self.chosenCourseWidth = entry.workWidth
+        return entry.workWidth, nil
+    end
+    return choice, nil
+end
+
 -- Write the rows into the entry open for editing. The same fields, and the same course handling,
 -- as onClickAddField: an edited entry must be exactly what adding it with these rows would give.
 function FieldQueueMapFrame:applyEdit()
@@ -1219,28 +1282,19 @@ function FieldQueueMapFrame:applyEdit()
         return
     end
     local mode = self.editModeFixed and FieldQueueMapFrame.modeOf(job.adMode) or self:currentMode()
-    local courseWidth = self.chosenCourseWidth
-    if mode.noCourse then
-        courseWidth = nil
-    elseif courseWidth == FieldQueueMapFrame.FROM_VEHICLE then
-        local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
-        local entry, err = FieldQueueCourses:captureFromVehicle(job.fieldKey, vehicle)
-        if entry == nil then
-            self:setStatus(string.format(i18n("fq_mapCaptureFailed",
-                "Could not take the vehicle's course: %s"), tostring(err)))
-            return
-        end
-        FieldQueueCourses:pushToServer(entry, vehicle)   -- no-op on the server
-        courseWidth = entry.workWidth
-        self.chosenCourseWidth = courseWidth
+    local courseWidth, cpCourse, err = self:resolveCourseChoice(job.fieldKey, mode)
+    if err ~= nil then
+        self:setStatus(err)
+        return
     end
     if not self.editModeFixed then job.adMode = mode.adMode end
     job.adTargetName = self:effectiveTarget()
     job.adSecondName = mode.second ~= nil and self.chosenSecond or nil
-    job.fillTypeName = self.chosenFill
+    job.fillTypeName = FieldQueueMapFrame.fillFor(mode, self.chosenFill)
     job.adWaitName   = self.chosenWait
     job.seedFruit    = self:effectiveSeed()
     job.courseWidth  = courseWidth
+    job.cpCourse     = cpCourse
     self:setStatus(string.format(i18n("fq_mapEdited", "%d. %s updated"),
         self.editIndex, tostring(self.selectedField.name)))
 end
@@ -1267,27 +1321,15 @@ function FieldQueueMapFrame:onClickAddField()
         self:setStatus(i18n(mode.second.key, mode.second.fallback) .. " is required for this mode")
         return
     end
-    if mode.needsFillType and self.chosenFill == nil then
+    if mode.needsFillType and not mode.fillOptional and self.chosenFill == nil then
         self:setStatus("Pick a fill type for this mode")
         return
     end
 
-    local courseWidth = self.chosenCourseWidth
-    if mode.noCourse then
-        courseWidth = nil
-    elseif courseWidth == FieldQueueMapFrame.FROM_VEHICLE then
-        -- File the vehicle's course for this field now. By start time the vehicle could be
-        -- holding something else, so the capture cannot wait until then.
-        local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
-        local entry, err = FieldQueueCourses:captureFromVehicle(field.key, vehicle)
-        if entry == nil then
-            self:setStatus(string.format(i18n("fq_mapCaptureFailed",
-                "Could not take the vehicle's course: %s"), tostring(err)))
-            return
-        end
-        FieldQueueCourses:pushToServer(entry, vehicle)   -- no-op on the server
-        courseWidth = entry.workWidth
-        self.chosenCourseWidth = courseWidth
+    local courseWidth, cpCourse, err = self:resolveCourseChoice(field.key, mode)
+    if err ~= nil then
+        self:setStatus(err)
+        return
     end
 
     -- Store the whole job, not just the field: with per-mode markers a queue entry is a decision,
@@ -1297,10 +1339,11 @@ function FieldQueueMapFrame:onClickAddField()
         adMode       = mode.adMode,
         adTargetName = self:effectiveTarget(),
         adSecondName = mode.second ~= nil and self.chosenSecond or nil,
-        fillTypeName = self.chosenFill,
+        fillTypeName = FieldQueueMapFrame.fillFor(mode, self.chosenFill),
         adWaitName   = self.chosenWait,
         seedFruit    = self:effectiveSeed(),
         courseWidth  = courseWidth,
+        cpCourse     = cpCourse,
     })
     self.queueIndex = #self.queue
     self:setStatus(string.format("Added %s  (%d in queue)", field.name, #self.queue))
@@ -1488,18 +1531,35 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
     for _, job in ipairs(self.queue) do
         local copy = {}
         for k, v in pairs(job) do copy[k] = v end
-        -- Left on the default: fix what that is now -- for a pickup the swather's course, else the
-        -- vehicle's own width (stored, or generated below).
-        if copy.courseWidth == nil and not FieldQueueMapFrame.modeOf(copy.adMode).noCourse then
-            copy.courseWidth = (FieldQueueCourses:defaultFor(copy.fieldKey, vehicle))
+        -- Left on the default: fix what that is now -- a Courseplay course of the vehicle's width,
+        -- for a pickup the swather's course, else the vehicle's own width (stored, or generated
+        -- below).
+        if copy.courseWidth == nil and copy.cpCourse == nil
+                and not FieldQueueMapFrame.modeOf(copy.adMode).noCourse then
+            local w, e = FieldQueueCourses:defaultFor(copy.fieldKey, vehicle)
+            if e ~= nil and e.origin == "courseplay" then
+                copy.cpCourse, copy.courseWidth = e.path, e.workWidth
+            else
+                copy.courseWidth = w
+            end
         end
         table.insert(jobsAtPress, copy)
     end
 
-    -- Only jobs that drive a Courseplay course need a work width -- an unloader's tractor has none.
+    -- A chosen Courseplay course must still be there: refuse rather than drive something else.
+    for _, job in ipairs(jobsAtPress) do
+        if job.cpCourse ~= nil and FieldQueueCourses.library[FieldQueueCourses.cpKey(job.cpCourse)] == nil then
+            self:setStatus(string.format(i18n("fq_mapCpMissing",
+                "Courseplay course '%s' not found - choose another for that field"), job.cpCourse))
+            return
+        end
+    end
+
+    -- Only jobs that drive a course made here need a work width -- an unloader's tractor has
+    -- none, and a Courseplay course brings its own.
     local needsCourse = false
     for _, job in ipairs(jobsAtPress) do
-        if not FieldQueueMapFrame.modeOf(job.adMode).noCourse then needsCourse = true end
+        if not FieldQueueMapFrame.modeOf(job.adMode).noCourse and job.cpCourse == nil then needsCourse = true end
     end
     local width = FieldQueueCourses.getWorkWidth(vehicle)
     if needsCourse and width == nil then
@@ -1523,7 +1583,7 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
             end
             targetByKey[job.fieldKey] = target
         end
-        if FieldQueueMapFrame.modeOf(job.adMode).noCourse then
+        if FieldQueueMapFrame.modeOf(job.adMode).noCourse or job.cpCourse ~= nil then
             -- nothing to generate
         elseif job.courseWidth == FieldQueueMapFrame.GENERATE then
             -- Explicitly asked for a fresh course: drop the stored one so generation cannot be
@@ -1585,7 +1645,10 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width, keepProgress, source)
         local noCourse = FieldQueueMapFrame.modeOf(job.adMode).noCourse == true
         -- A job set to regenerate has just been generated at the vehicle's width above.
         local jobWidth, entry = nil, nil
-        if not noCourse then
+        if not noCourse and job.cpCourse ~= nil then
+            entry = FieldQueueCourses.library[FieldQueueCourses.cpKey(job.cpCourse)]
+            jobWidth = entry ~= nil and entry.workWidth or job.courseWidth
+        elseif not noCourse then
             jobWidth = job.courseWidth
             if jobWidth == nil or jobWidth == FieldQueueMapFrame.GENERATE then jobWidth = width end
             entry = FieldQueueCourses:get(key, jobWidth)
@@ -1613,7 +1676,18 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width, keepProgress, source)
         local courseName = ""
         if entry ~= nil then
             courseName = entry.libKey
-            FieldQueue.courses[courseName] = entry.course
+            -- A Courseplay course is read from its file now (server, single player); a client
+            -- has only the catalogue, and the server reads it there.
+            local body = entry.course
+            if body == nil and g_currentMission:getIsServer() then
+                body = FieldQueueCourses:bodyOf(entry.libKey, vehicle)
+                if body == nil then
+                    self:setStatus(string.format(i18n("fq_mapCpUnreadable",
+                        "Courseplay course '%s' could not be read"), tostring(entry.path or entry.libKey)))
+                    return
+                end
+            end
+            FieldQueue.courses[courseName] = body
         end
 
         table.insert(jobs, {
@@ -2156,6 +2230,10 @@ function FieldQueueMapFrame:refreshSettings()
     if needsFill then
         local types = self:availableFillTypes(vehicle)
         local choices = {}
+        if mode.fillOptional then
+            table.insert(choices, { name = nil,
+                label = i18n("fq_mapFillKeep", "as set in AutoDrive") })
+        end
         for _, t in ipairs(types) do
             table.insert(choices, { name = t.name, label = t.title })
         end
@@ -2224,22 +2302,33 @@ function FieldQueueMapFrame:refreshSettings()
         local own = width ~= nil and FieldQueueCourses:get(field.key, width) or nil
         local function label(e)
             local key, fallback = "fq_mapCourseOther", "%.1f m  (%s) - other width"
-            if e.windrower then
+            if e.origin == "courseplay" then
+                -- One of the player's own Courseplay courses, by its folder and name.
+                if width == nil or FieldQueueMapFrame.sameWidth(e.workWidth, width) then
+                    return string.format(i18n("fq_mapCourseCp", "CP: %s  (%.1f m)"), tostring(e.path), e.workWidth)
+                end
+                return string.format(i18n("fq_mapCourseCpOther", "CP: %s  (%.1f m) - other width"),
+                    tostring(e.path), e.workWidth)
+            elseif e.windrower then
                 key, fallback = "fq_mapCourseSwather", "%.1f m  (%s) - swather"
             elseif e == own or width == nil then
                 return string.format("%.1f m  (%s)", e.workWidth, tostring(e.vehicleName))
             end
             return string.format(i18n(key, fallback), e.workWidth, tostring(e.vehicleName))
         end
+        -- A stored variant is chosen by its width, a Courseplay course by its key ("cp:<path>").
+        local function choiceName(e)
+            return e.origin == "courseplay" and e.libKey or e.workWidth
+        end
         if default ~= nil then
-            table.insert(courseChoices, { name = default.workWidth, label = label(default) })
+            table.insert(courseChoices, { name = choiceName(default), label = label(default) })
         elseif width ~= nil then
             table.insert(courseChoices, { name = FieldQueueMapFrame.GENERATE,
                 label = string.format(i18n("fq_mapCourseGenerate", "generate at %.1f m"), width) })
         end
         for _, e in ipairs(FieldQueueCourses:getVariants(field.key)) do
             if e ~= default then
-                table.insert(courseChoices, { name = e.workWidth, label = label(e) })
+                table.insert(courseChoices, { name = choiceName(e), label = label(e) })
             end
         end
         -- The course the vehicle is holding, if any: a course fixed by hand in Courseplay's
@@ -2437,13 +2526,20 @@ function FieldQueueMapFrame:refreshPanel()
         -- kind, so a chopper set out on the swather's courses without a hint (2026-11-01).
         local widthLabel = ""
         if not FieldQueueMapFrame.modeOf(job.adMode).noCourse then
-            if job.courseWidth == FieldQueueMapFrame.GENERATE then
+            local cpRow = i18n("fq_mapRowCp", "%.1f m CP")
+            if job.cpCourse ~= nil then
+                widthLabel = "  " .. string.format(cpRow, job.courseWidth or 0)
+            elseif job.courseWidth == FieldQueueMapFrame.GENERATE then
                 widthLabel = "  " .. i18n("fq_mapRowNewCourse", "new course")
             elseif type(job.courseWidth) == "number" then
                 widthLabel = string.format("  %.1f m", job.courseWidth)
             else
-                local w = FieldQueueCourses:defaultFor(job.fieldKey, vehicle)
-                if w ~= nil then widthLabel = string.format("  %.1f m", w) end
+                local w, e = FieldQueueCourses:defaultFor(job.fieldKey, vehicle)
+                if e ~= nil and e.origin == "courseplay" then
+                    widthLabel = "  " .. string.format(cpRow, w)
+                elseif w ~= nil then
+                    widthLabel = string.format("  %.1f m", w)
+                end
             end
         end
         -- The crop, when one is set: a sowing round mixes crops, and the list is where you check it.

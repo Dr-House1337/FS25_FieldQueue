@@ -62,6 +62,25 @@ function FieldQueueCoursesFrame:initialize(menu)
         text = i18n("fq_coursesBtnCapture", "Take course from vehicle"),
         callback = function() self:onClickCapture() end,
     }
+    -- Multiplayer: Courseplay's own courses between this player's folder and the server.
+    self.btnUpload = {
+        inputAction = InputAction.FQ_MAP_SAVE,
+        text = i18n("fq_coursesBtnUpload", "Upload CP courses"),
+        callback = function() self:onClickUpload() end,
+    }
+    self.btnDownload = {
+        inputAction = InputAction.FQ_MAP_SORT,
+        text = i18n("fq_coursesBtnDownload", "Download CP courses"),
+        callback = function() self:onClickDownload() end,
+    }
+end
+
+local function isCp(e)
+    return e ~= nil and e.origin == "courseplay"
+end
+
+local function multiplayer()
+    return FieldQueueCpSync ~= nil and FieldQueueCpSync.isMultiplayer()
 end
 
 function FieldQueueCoursesFrame:vehicle()
@@ -77,15 +96,27 @@ function FieldQueueCoursesFrame:getMenuButtonInfo()
     local buttons = { self.btnBack }
     -- Nothing else while a generation runs: a second press would queue a second run of the same
     -- field, and Delete under a running generation would remove what it is about to replace.
-    if self.busy then return buttons end
-    if self.entries[self.selected] ~= nil then
-        table.insert(buttons, self.btnDelete)
-        -- Both need a vehicle: generation for its work width, capture for its loaded course.
+    if self.busy or (FieldQueueCpSync ~= nil and FieldQueueCpSync.transfer ~= nil) then return buttons end
+    local e = self.entries[self.selected]
+    if e ~= nil then
+        -- In single player a Courseplay course is the player's file in Courseplay's folder: it is
+        -- deleted there, not here. In multiplayer this deletes the server's copy.
+        if not isCp(e) or multiplayer() then
+            table.insert(buttons, self.btnDelete)
+        end
+        -- All need a vehicle: generation for its work width, capture for its loaded course. The
+        -- two that file a course for the entry's field need it to have one.
         if self:vehicle() ~= nil then
             table.insert(buttons, self.btnLoad)
-            table.insert(buttons, self.btnRegen)
-            table.insert(buttons, self.btnCapture)
+            if e.fieldKey ~= nil then
+                table.insert(buttons, self.btnRegen)
+                table.insert(buttons, self.btnCapture)
+            end
         end
+    end
+    if multiplayer() then
+        table.insert(buttons, self.btnUpload)
+        table.insert(buttons, self.btnDownload)
     end
     return buttons
 end
@@ -113,6 +144,15 @@ end
 
 function FieldQueueCoursesFrame:onFrameOpen()
     FieldQueueCoursesFrame:superClass().onFrameOpen(self)
+    if FieldQueueCpSync ~= nil then
+        -- Single player: Courseplay's folder as it is now.
+        FieldQueueCpSync:syncSingleplayer(self:vehicle())
+        -- Transfer progress shows in the hint while this page is open.
+        FieldQueueCpSync.listener = function(text, done)
+            self:setStatus(text)
+            if done then self:refresh() end
+        end
+    end
     if self.coursesList ~= nil then self.coursesList:setDataSource(self) end
     if self.coursesTitle ~= nil then self.coursesTitle:setText(i18n("fq_coursesTitle", "Courses")) end
     if self.lblCourses ~= nil then self.lblCourses:setText(i18n("fq_coursesLblList", "Stored courses")) end
@@ -120,6 +160,11 @@ function FieldQueueCoursesFrame:onFrameOpen()
     -- A status from last time describes an action that is over; the hint is the better default.
     self.status = nil
     self:refresh()
+end
+
+function FieldQueueCoursesFrame:onFrameClose()
+    FieldQueueCoursesFrame:superClass().onFrameClose(self)
+    if FieldQueueCpSync ~= nil then FieldQueueCpSync.listener = nil end
 end
 
 --------------------------------------------------------
@@ -131,6 +176,7 @@ local ORIGIN_KEY = {
     captured  = "fq_coursesOriginCaptured",
     synced    = "fq_coursesOriginSynced",
     loaded    = "fq_coursesOriginLoaded",
+    courseplay = "fq_coursesOriginCp",
 }
 
 local function originText(entry)
@@ -139,15 +185,25 @@ local function originText(entry)
 end
 
 local function fieldLabel(entry)
+    if entry.fieldKey == nil then return i18n("fq_coursesNoField", "no field") end
     local f = FieldQueueFields:getField(entry.fieldKey, nil)
     if f == nil then return tostring(entry.fieldKey) end
     return string.format("%s %s", f.kind == "custom" and "Custom" or "Field", tostring(f.name))
+end
+
+-- What the list calls an entry: a Courseplay course by its folder and name, ours by its field.
+local function entryLabel(entry)
+    if isCp(entry) then return tostring(entry.path) end
+    return fieldLabel(entry)
 end
 
 -- Field order (numeric where the names are numbers, so 9 comes before 10), then widest first
 -- within a field -- the order the map page's course row uses, so "the 9 m one" sits in the same
 -- place on both pages.
 local function fieldOrder(a, b)
+    -- Courseplay's own courses first, in Courseplay's folder order; then ours by field.
+    if isCp(a) ~= isCp(b) then return isCp(a) end
+    if isCp(a) then return tostring(a.path) < tostring(b.path) end
     if a.fieldKey ~= b.fieldKey then
         local fa = FieldQueueFields:getField(a.fieldKey, nil)
         local fb = FieldQueueFields:getField(b.fieldKey, nil)
@@ -169,8 +225,13 @@ function FieldQueueCoursesFrame:refresh()
 
     self.rows = {}
     for _, e in ipairs(self.entries) do
-        table.insert(self.rows, string.format("%s   %.1f m   %d wp   %s",
-            fieldLabel(e), e.workWidth or 0, e.waypoints or 0, originText(e)))
+        if isCp(e) then
+            table.insert(self.rows, string.format("%s   %.1f m   %s   %s",
+                entryLabel(e), e.workWidth or 0, fieldLabel(e), originText(e)))
+        else
+            table.insert(self.rows, string.format("%s   %.1f m   %d wp   %s",
+                fieldLabel(e), e.workWidth or 0, e.waypoints or 0, originText(e)))
+        end
     end
     if #self.rows == 0 then
         table.insert(self.rows, i18n("fq_coursesEmpty",
@@ -188,6 +249,10 @@ function FieldQueueCoursesFrame:refreshDetail()
     if self.valDetail ~= nil then
         if e == nil then
             self.valDetail:setText("-")
+        elseif isCp(e) then
+            self.valDetail:setText(string.format(
+                i18n("fq_coursesDetailCp", "%s  |  %.1f m  |  %s  |  Courseplay course, from %s"),
+                entryLabel(e), e.workWidth or 0, fieldLabel(e), tostring(e.vehicleName or "?")))
         else
             self.valDetail:setText(string.format(
                 i18n("fq_coursesDetail", "%s  |  %.1f m  |  %d waypoints  |  %s by %s, day %d"),
@@ -202,9 +267,12 @@ function FieldQueueCoursesFrame:refreshDetail()
             if self:vehicle() == nil then
                 text = i18n("fq_coursesNoVehicle",
                     "No working vehicle - regenerating and capturing need one (choose it on the map page)")
-            elseif g_currentMission ~= nil and not g_currentMission:getIsServer() then
-                text = i18n("fq_coursesClientHint",
-                    "Multiplayer: this is the server's library. Regenerate and capture send the new course to the server.")
+            elseif multiplayer() then
+                text = i18n("fq_coursesMpHint",
+                    "Multiplayer: Upload sends your Courseplay courses to the server, Download puts the server's courses into your Courseplay folder.")
+            elseif FieldQueueCpSync ~= nil then
+                text = i18n("fq_coursesSpHint",
+                    "Your Courseplay courses of this map are listed here automatically; FieldQueue's own are in Courseplay's 'FieldQueue' folder.")
             else
                 text = i18n("fq_coursesHint",
                     "Stored per field and work width in the savegame. A queue reuses a matching course; delete one to have it generated afresh.")
@@ -227,12 +295,16 @@ function FieldQueueCoursesFrame:onClickDelete()
     local e = self.entries[self.selected]
     if e == nil or self.busy then return end
     self._pendingDelete = e
-    YesNoDialog.show(
-        self.onConfirmDelete, self,
-        string.format(i18n("fq_coursesDeleteAsk",
+    local text
+    if isCp(e) then
+        text = string.format(i18n("fq_coursesDeleteCpAsk",
+            "Delete the server's copy of the Courseplay course '%s'? Your own file stays."), entryLabel(e))
+    else
+        text = string.format(i18n("fq_coursesDeleteAsk",
             "Delete the %.1f m course for %s? It will be generated again when next needed."),
             e.workWidth or 0, fieldLabel(e))
-    )
+    end
+    YesNoDialog.show(self.onConfirmDelete, self, text)
 end
 
 function FieldQueueCoursesFrame:onConfirmDelete(clickOk)
@@ -243,8 +315,72 @@ function FieldQueueCoursesFrame:onConfirmDelete(clickOk)
     -- The published copy too, or a queue started now would still drive the deleted course.
     if FieldQueue.courses ~= nil then FieldQueue.courses[e.libKey] = nil end
     self:setStatus(string.format(i18n("fq_coursesDeleted", "Deleted the %.1f m course for %s"),
-        e.workWidth or 0, fieldLabel(e)))
+        e.workWidth or 0, entryLabel(e)))
     self:refresh()
+end
+
+--------------------------------------------------------
+-- Courseplay courses <-> server (multiplayer)
+--------------------------------------------------------
+
+function FieldQueueCoursesFrame:onClickUpload()
+    if FieldQueueCpSync == nil or FieldQueueCpSync.transfer ~= nil then return end
+    local ok, why = FieldQueueCpSync:startUpload(self:vehicle())
+    if not ok and why == "busy" then return end
+    if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+end
+
+-- Whatever is missing here comes down at once; for the player's own courses that exist here in
+-- another form, they decide: the server's over theirs, theirs kept, or both (the server's under a
+-- " (Server)" name).
+function FieldQueueCoursesFrame:onClickDownload()
+    if FieldQueueCpSync == nil or FieldQueueCpSync.transfer ~= nil then return end
+    local wants, conflicts, same = FieldQueueCpSync:planDownload()
+    if #conflicts == 0 then
+        if #wants == 0 then
+            self:setStatus(string.format(i18n("fq_cpDownloadNothing",
+                "Nothing to download - you have all %d of the server's courses"), same))
+            return
+        end
+        FieldQueueCpSync:startDownload(wants, 0)
+        if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+        return
+    end
+    local names = {}
+    for i, c in ipairs(conflicts) do
+        if i > 3 then
+            table.insert(names, "...")
+            break
+        end
+        table.insert(names, "'" .. c.path .. "'")
+    end
+    local options = {
+        i18n("fq_cpConflictOverwrite", "Use the server's version"),
+        i18n("fq_cpConflictKeep", "Keep mine"),
+        i18n("fq_cpConflictBoth", "Keep both (server's as '... (Server)')"),
+    }
+    OptionDialog.show(function(choice)
+        local items = {}
+        for _, w in ipairs(wants) do table.insert(items, w) end
+        local kept = 0
+        if choice == 1 then
+            for _, c in ipairs(conflicts) do table.insert(items, c) end
+        elseif choice == 3 then
+            for _, c in ipairs(conflicts) do
+                table.insert(items, { path = c.path, target = FieldQueueCpSync.serverCopyPath(c.path) })
+            end
+        elseif choice == 2 then
+            kept = #conflicts
+        else
+            return   -- cancelled: nothing at all
+        end
+        FieldQueueCpSync:startDownload(items, kept)
+        if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
+    end, i18n("fq_cpConflictTitle", "Download Courseplay courses"),
+        string.format(i18n("fq_cpConflictText",
+            "%d of your courses differ from the server's: %s. What should happen to them?"),
+            #conflicts, table.concat(names, ", ")),
+        options)
 end
 
 -- Put the selected course on the vehicle: to drive it by hand with Courseplay, to fix it in
@@ -258,7 +394,7 @@ function FieldQueueCoursesFrame:onClickLoad()
     if ok then
         self:setStatus(string.format(i18n("fq_coursesLoaded",
             "Loaded the %.1f m course for %s onto %s - drive it with Courseplay or edit it there"),
-            e.workWidth or 0, fieldLabel(e), vehicle:getName()))
+            e.workWidth or 0, entryLabel(e), vehicle:getName()))
     else
         self:setStatus(string.format(i18n("fq_coursesLoadFailed", "Could not load the course: %s"),
             tostring(err)))

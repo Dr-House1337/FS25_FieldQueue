@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <modDesc descVersion="108">
     <author>DrHouse</author>
-    <version>1.0.0.0</version>
+    <version>2.0.1.0</version>
     <title>
         <en>Field Queue</en>
         <de>Feld Warteschlange</de>
@@ -120,6 +120,7 @@ Benötigt Courseplay und AutoDrive. Öffnen mit Alt+Q.]]></de>
         <sourceFile filename="scripts/FieldQueue.lua"/>
         <sourceFile filename="scripts/FieldQueueFields.lua"/>
         <sourceFile filename="scripts/FieldQueueCourses.lua"/>
+        <sourceFile filename="scripts/FieldQueueCpSync.lua"/>
         <sourceFile filename="scripts/FieldQueueSaved.lua"/>
         <sourceFile filename="scripts/network/FQEvents.lua"/>
     </extraSourceFiles>
