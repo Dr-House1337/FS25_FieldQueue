@@ -16,6 +16,7 @@ function FieldQueueSpec.initSpecialization()
     local schema = Vehicle.xmlSchemaSavegame
     local base   = "vehicles.vehicle(?)" .. FieldQueueSpec.KEY .. ".fieldQueue"
     schema:register(XMLValueType.BOOL,   base .. "#isRunning",       "FieldQueue was running")
+    schema:register(XMLValueType.BOOL,   base .. "#resumable",       "FieldQueue was paused with progress")
     schema:register(XMLValueType.INT,    base .. "#currentJobIndex", "FieldQueue current job index")
     schema:register(XMLValueType.STRING, base .. "#state",           "FieldQueue state")
     schema:register(XMLValueType.INT,    base .. "#cpWaypointIx",    "CP continue waypoint for resume")
@@ -27,6 +28,13 @@ function FieldQueueSpec.initSpecialization()
     schema:register(XMLValueType.STRING, base .. ".job(?)#adSecondName",   "AD second marker")
     schema:register(XMLValueType.STRING, base .. ".job(?)#fillTypeName",   "Fill type name")
     schema:register(XMLValueType.STRING, base .. ".job(?)#adWaitName",      "Combine-unloader crew wait marker")
+    schema:register(XMLValueType.STRING, base .. ".job(?)#seedFruit",       "Crop a sowing machine is set to")
+    -- What the map page needs to show a restored queue back; absent from older saves.
+    schema:register(XMLValueType.STRING, base .. ".job(?)#fieldKey",       "Field the job was built from")
+    schema:register(XMLValueType.FLOAT,  base .. ".job(?)#courseWidth",    "Work width of the job's course")
+    -- A harvester's unloader crew (FieldQueue:setCrew), kept whether or not a queue runs.
+    schema:register(XMLValueType.STRING, base .. ".crew#dump",             "Where the unloaders dump")
+    schema:register(XMLValueType.STRING, base .. ".crew.unloader(?)#id",   "Unloader vehicle (unique id)")
 end
 
 function FieldQueueSpec.registerEventListeners(vehicleType)
@@ -36,6 +44,29 @@ function FieldQueueSpec.registerEventListeners(vehicleType)
     SpecializationUtil.registerEventListener(vehicleType, "onUpdate",               FieldQueueSpec)
     SpecializationUtil.registerEventListener(vehicleType, "onStopAutoDrive",        FieldQueueSpec)
     SpecializationUtil.registerEventListener(vehicleType, "onRegisterActionEvents", FieldQueueSpec)
+    SpecializationUtil.registerEventListener(vehicleType, "onWriteStream",          FieldQueueSpec)
+    SpecializationUtil.registerEventListener(vehicleType, "onReadStream",           FieldQueueSpec)
+end
+
+-- Join-time sync of this vehicle's queue. The change event (FQQueueUpdateEvent) reaches only the
+-- clients present when the change happened; a player joining while a queue runs would otherwise
+-- see an idle vehicle until the next state change, and could start a second queue over it. Same
+-- encoding as the change event, through FQNet, so the two cannot disagree.
+-- Guarded by direction exactly as the base game's own specializations are (Cover, RidgeMarker):
+-- written only towards a client, read only from the server.
+function FieldQueueSpec:onWriteStream(streamId, connection)
+    if not connection:getIsServer() then
+        FQNet.writeQueue(streamId, FieldQueue.queues[self])
+    end
+end
+
+function FieldQueueSpec:onReadStream(streamId, connection)
+    if connection:getIsServer() then
+        local queue = FQNet.readQueue(streamId)
+        if queue ~= nil then
+            FieldQueue.queues[self] = queue
+        end
+    end
 end
 
 -- Register the FQ_CONTINUE keybind on the entered vehicle so the player can adopt a manually-started
@@ -84,14 +115,8 @@ end
 
 function FieldQueueSpec.onActionContinue(self, actionName, inputValue, callbackState, isAnalog)
     local queue = FieldQueue.queues[self]
+    -- The queue's own current job. Choosing a different one is the map page's run button.
     local jobIndex = (queue ~= nil and queue.currentJobIndex) or 1
-    -- Prefer the job the player highlighted in the menu, so Alt-C continues from the selected job
-    -- instead of always the first. Captured on menu close (client-side, per vehicle); clamped here.
-    if FieldQueue.menuJobSel ~= nil and FieldQueue.menuJobSel[self] ~= nil
-            and queue ~= nil and queue.jobs ~= nil
-            and FieldQueue.menuJobSel[self] >= 1 and FieldQueue.menuJobSel[self] <= #queue.jobs then
-        jobIndex = FieldQueue.menuJobSel[self]
-    end
     local cpActive = self.getIsCpFieldWorkActive ~= nil and self:getIsCpFieldWorkActive()
     -- Give feedback on the client where Alt-C was pressed: on a dedicated server continueFromJob runs
     -- server-side and its notifications never reach the client, so without this Alt-C looks silent.
@@ -110,25 +135,57 @@ function FieldQueueSpec:onDelete()
     if FieldQueue.queues ~= nil then
         FieldQueue.queues[self] = nil
     end
-    -- Client-side menu-selection memory (set in FieldQueuePDAFrame:onFrameClose) is keyed by this
-    -- vehicle object too -- clean it so a sold vehicle's table isn't pinned for the session.
-    if FieldQueue.menuJobSel ~= nil then
-        FieldQueue.menuJobSel[self] = nil
-    end
 end
 
 -- Persist the vehicle's queue (jobs + progress) into the savegame. Called automatically by
 -- Vehicle:saveToXMLFile on every game save (manual + autosave → covers server crashes).
+-- A harvester's unloader crew, by savegame id: the unloaders may load after the harvester, so they
+-- are looked up again on first use (FieldQueue:crewVehicles).
+function FieldQueueSpec.saveCrew(xmlFile, base, queue)
+    if queue.crew == nil then return end
+    local i = 0
+    for _, v in ipairs(FieldQueue:crewVehicles(queue)) do
+        local id = FieldQueue.vehicleUniqueId(v)
+        if id ~= nil then
+            xmlFile:setValue(string.format("%s.crew.unloader(%d)#id", base, i), id)
+            i = i + 1
+        end
+    end
+    if i > 0 or queue.crew.dumpName ~= nil then
+        xmlFile:setValue(base .. ".crew#dump", queue.crew.dumpName or "")
+    end
+end
+
+function FieldQueueSpec.loadCrew(vehicle, xmlFile, base)
+    local dump = xmlFile:getValue(base .. ".crew#dump")
+    local ids, i = {}, 0
+    while true do
+        local id = xmlFile:getValue(string.format("%s.crew.unloader(%d)#id", base, i))
+        if id == nil then break end
+        table.insert(ids, id)
+        i = i + 1
+    end
+    if dump == nil and #ids == 0 then return end
+    local queue = FieldQueue:getOrCreateQueue(vehicle)
+    queue.crew = { dumpName = (dump ~= nil and dump ~= "") and dump or nil, uniqueIds = ids }
+end
+
 function FieldQueueSpec:saveToXMLFile(xmlFile, key, usedModNames)
     if not g_currentMission:getIsServer() then return end
     local queue = FieldQueue.queues[self]
-    if queue == nil or queue.jobs == nil or #queue.jobs == 0 then return end
+    if queue == nil then return end
+    local base = key .. ".fieldQueue"
+    -- The crew is remembered whether or not a queue runs.
+    FieldQueueSpec.saveCrew(xmlFile, base, queue)
+    if queue.jobs == nil or #queue.jobs == 0 then return end
     -- Only auto-persist a run that's actually in progress (running, or restored-and-resumable). A
     -- finished or never-started queue must not linger across a save/reload -- it would otherwise
     -- reappear when you go to build a new one. Use the named Save/Load to keep a recipe on purpose.
     if not (queue.isRunning or queue.resumable) then return end
-    local base = key .. ".fieldQueue"
     xmlFile:setValue(base .. "#isRunning",       queue.isRunning == true)
+    -- A paused queue is saved because it is resumable; without this flag the next load read
+    -- "not running" and offered Start (from job 1) where Continue was meant.
+    xmlFile:setValue(base .. "#resumable",       queue.resumable == true)
     xmlFile:setValue(base .. "#currentJobIndex", queue.currentJobIndex or 1)
     xmlFile:setValue(base .. "#state",           tostring(queue.state or FieldQueue.STATE.IDLE))
 
@@ -165,6 +222,7 @@ function FieldQueueSpec:onLoad(savegame)
     if not g_currentMission:getIsServer() then return end
     local xmlFile = savegame.xmlFile
     local base    = savegame.key .. FieldQueueSpec.KEY .. ".fieldQueue"
+    FieldQueueSpec.loadCrew(self, xmlFile, base)
 
     local jobs = {}
     local i = 0
@@ -176,13 +234,14 @@ function FieldQueueSpec:onLoad(savegame)
     end
     if #jobs == 0 then return end
 
-    local wasRunning = xmlFile:getValue(base .. "#isRunning", false)
+    local wasRunning   = xmlFile:getValue(base .. "#isRunning", false)
+    local wasResumable = xmlFile:getValue(base .. "#resumable", false)
     local queue = FieldQueue:getOrCreateQueue(self)
     queue.jobs            = jobs
     queue.currentJobIndex = math.min(math.max(xmlFile:getValue(base .. "#currentJobIndex", 1), 1), #jobs)
     queue.state           = xmlFile:getValue(base .. "#state", FieldQueue.STATE.IDLE)
     queue.isRunning       = false                 -- never auto-run on load
-    queue.resumable       = wasRunning            -- smart Start will continue from progress
+    queue.resumable       = wasRunning or wasResumable   -- smart Start continues from progress
     queue.resumeCpWaypointIx = xmlFile:getValue(base .. "#cpWaypointIx")  -- CP continue waypoint
     FieldQueue.vlog(string.format("[FieldQueue] Queue loaded for %s: %d jobs, job %d, resumable=%s, cpWaypointIx=%s",
         self:getFullName() or "vehicle", #jobs, queue.currentJobIndex, tostring(queue.resumable),
@@ -193,26 +252,85 @@ function FieldQueueSpec.registerFunctions(vehicleType)
 end
 
 function FieldQueueSpec.registerOverwrittenFunctions(vehicleType)
-    SpecializationUtil.registerOverwrittenFunction(vehicleType, "stopCurrentAIJob", FieldQueueSpec.stopCurrentAIJob)
 end
 
--- A manual Courseplay stop (HUD stop button or CP keybind) ends the AI job with
--- AIMessageSuccessStoppedByUser. Treat that like a manual AutoDrive stop: abort the queue, instead of
--- letting CP's onCpFinished make the queue think the field is finished and drive on to the next job.
--- A natural field finish ends with a different message, so it still advances the queue normally.
--- Server-side only (queue state is server-authoritative); the stopped state syncs to clients.
-function FieldQueueSpec:stopCurrentAIJob(superFunc, message, ...)
-    if g_currentMission:getIsServer() and message ~= nil and message.isa ~= nil
-            and AIMessageSuccessStoppedByUser ~= nil and message:isa(AIMessageSuccessStoppedByUser) then
-        local queue = FieldQueue.queues[self]
-        if queue ~= nil and queue.isRunning then
-            FieldQueue.vlog(string.format("[FieldQueue] CP stopped by user -- aborting queue for %s",
-                self:getFullName() or "vehicle"))
-            FieldQueue:stopQueue(self)
+-- Diagnostic (2026-10-25, the user's server): after a field change Courseplay drove the Krone Swadro
+-- over the next field with its rotors standing still - the rake had not been turned on - and
+-- nothing in the server log said why. While CP works, every implement the AI has to turn on is
+-- checked every few seconds; one that is in a work line and has stayed off for
+-- TURNED_OFF_REPORT_MS is reported once per field, with the game's own reason (the warning a
+-- player gets when the turn-on key is refused: unfold first, not enough power, attach to power)
+-- and its fold position against the window in which it may be turned on.
+FieldQueueSpec.TURNED_ON_CHECK_MS  = 5000
+FieldQueueSpec.TURNED_OFF_REPORT_MS = 20000
+
+function FieldQueueSpec.checkImplementsTurnedOn(vehicle, queue, dt)
+    queue.turnOnCheck = (queue.turnOnCheck or 0) + dt
+    if queue.turnOnCheck < FieldQueueSpec.TURNED_ON_CHECK_MS then return end
+    local step = queue.turnOnCheck
+    queue.turnOnCheck = 0
+    if vehicle.getChildVehicles == nil then return end
+    queue.turnedOff = queue.turnedOff or {}
+    for _, impl in ipairs(vehicle:getChildVehicles()) do
+        if impl.getIsTurnedOn ~= nil and impl.getAIRequiresTurnOn ~= nil and impl:getAIRequiresTurnOn()
+                and impl.getCanToggleTurnedOn ~= nil and impl:getCanToggleTurnedOn() then
+            local inLine = impl.getIsAIImplementInLine == nil or impl:getIsAIImplementInLine()
+            if impl:getIsTurnedOn() or not inLine then
+                if queue.turnedOff[impl] ~= true then queue.turnedOff[impl] = nil end
+            elseif queue.turnedOff[impl] ~= true then
+                local off = (queue.turnedOff[impl] or 0) + step
+                queue.turnedOff[impl] = off
+                if off >= FieldQueueSpec.TURNED_OFF_REPORT_MS then
+                    queue.turnedOff[impl] = true   -- reported for this field
+                    local okCan, can = pcall(function() return impl:getCanBeTurnedOn() end)
+                    local okWarn, warn = pcall(function() return impl:getTurnedOnNotAllowedWarning() end)
+                    local okPow, powered = pcall(function() return impl:getIsPowered() end)
+                    local fold = ""
+                    local f = impl.spec_foldable
+                    if f ~= nil and f.hasFoldingParts then
+                        fold = string.format(", fold %.4f (may turn on within %.3f..%.3f)", f.foldAnimTime or -1,
+                            f.turnOnFoldMinLimit or -1, f.turnOnFoldMaxLimit or -1)
+                    end
+                    print(string.format("[FieldQueue] %s: '%s' is in a work line but has been off for %d s - can be turned on: %s, reason: %s, powered: %s%s",
+                        vehicle:getFullName() or "vehicle", impl:getFullName() or "implement", math.floor(off / 1000),
+                        okCan and tostring(can) or "?", (okWarn and warn ~= nil) and tostring(warn) or "none given",
+                        okPow and tostring(powered) or "?", fold))
+                end
+            end
         end
     end
-    return superFunc(self, message, ...)
 end
+
+-- AutoDrive took the vehicle off the field in the middle of Courseplay's work and has brought it
+-- back: refuelling or a repair. AutoDrive answers Courseplay's "fuel empty" and "broken" by itself
+-- (AutoDrive:onCpFuelEmpty / onCpBroken, when its auto-refuel / auto-repair is on), drives to the
+-- station and back to the field destination, and stops there -- in plain fieldwork FieldQueue keeps
+-- AutoDrive's hand-back to Courseplay switched off, so carrying on is ours to do.
+--
+-- CONTINUE, do not start again. This used to load the job's course anew and start it: assigning a
+-- course makes Courseplay forget where it was (CpCourseManager:onCpCourseChange clears the
+-- remembered waypoint), and the start was at the first waypoint -- so after every refuelling trip
+-- the field was worked a second time from the beginning. It shows on long unattended runs, which
+-- is when a tank runs dry: "fields get done twice when I am not on the server" (2026-11-24).
+-- The course is still on the vehicle and Courseplay remembered its waypoint when it stopped
+-- (AIDriveStrategyFieldWorkCourse), so resuming is all it takes.
+function FieldQueueSpec.resumeAfterAdTrip(vehicle, queue)
+    local job = queue.jobs[queue.currentJobIndex]
+    if job == nil then return false end
+    local name = vehicle:getFullName() or "vehicle"
+    if vehicle.hasCpCourse ~= nil and vehicle:hasCpCourse() then
+        print(string.format("[FieldQueue] %s: back from an AutoDrive trip (refuel/repair)", name))
+        return FieldQueue:resumeCpAfterTrip(vehicle, queue)
+    end
+    -- Its course is gone (cleared by hand meanwhile): only then load it again, from the start.
+    print(string.format("[FieldQueue] %s: back from an AutoDrive trip without its course - loading it again, the field starts over (job %d/%d)",
+        name, queue.currentJobIndex or 0, #queue.jobs))
+    return FieldQueue:startCpForJob(vehicle, job.cpCourseName)
+end
+
+-- A stop of Courseplay by a player (HUD stop button or CP keybind) is handled in
+-- FieldQueue.onAiJobStop, on AISystem.stopJob: on a client's stop the server never calls this
+-- vehicle's stopCurrentAIJob, which is where it used to be caught.
 
 -- AutoDrive raises onStopAutoDrive for every stop — natural completion and manual/error stops.
 -- InputManager sets isStoppingWithError=true before calling stopAutoDrive() for manual stops.
@@ -229,7 +347,7 @@ function FieldQueueSpec:onStopAutoDrive()
     if queue.state == FieldQueue.STATE.CP_WORKING then
         if self.ad ~= nil and not self.ad.isStoppingWithError then
             queue.cpRestartPending = true
-            FieldQueue.vlog(string.format("[FieldQueue] AD unload run done, CP restart pending for %s", self:getFullName()))
+            FieldQueue.vlog(string.format("[FieldQueue] AD trip done, CP resume pending for %s", self:getFullName()))
         end
         return
     end
@@ -284,7 +402,12 @@ end
 function FieldQueueSpec:onUpdate(dt)
     if not g_currentMission:getIsServer() then return end
     local queue = FieldQueue.queues[self]
-    if queue == nil or not queue.isRunning then return end
+    if queue == nil then return end
+    if not queue.isRunning then
+        -- A restored queue whose AutoDrive leg AutoDrive itself resumed after loading.
+        FieldQueue:adoptResumedAdLeg(self, queue, dt)
+        return
+    end
 
     if queue.state == FieldQueue.STATE.AD_DRIVING
         or queue.state == FieldQueue.STATE.AD_RETURNING
@@ -319,6 +442,7 @@ function FieldQueueSpec:onUpdate(dt)
         if not queue.cpWasActive then
             if self:getIsCpActive() then
                 queue.cpWasActive     = true
+                queue.turnedOff       = {}   -- FieldQueueSpec.checkImplementsTurnedOn reports once per field
                 queue.cpStartTimer    = 0
                 queue.cpStopTimer     = 0
                 queue.cpResumePending = false
@@ -341,7 +465,7 @@ function FieldQueueSpec:onUpdate(dt)
                             end
                             FieldQueue.vlog(string.format("[FieldQueue] Resuming CP for %s at waypoint %s (vehicle ready)",
                                 self:getFullName() or "vehicle", tostring(queue.cpResumeWp)))
-                            self:startCpAtLastWp()
+                            FieldQueue:startCpOnServer(self, true)   -- not self:startCpAtLastWp(): see startCpOnServer
                         elseif job ~= nil then
                             -- Course not on the server's vehicle -> clients load it + start (dedicated server).
                             FieldQueue:startCpForJob(self, job.cpCourseName, true, queue.cpResumeWp)
@@ -377,15 +501,11 @@ function FieldQueueSpec:onUpdate(dt)
                 return
             end
 
-            -- AD returned from CP-triggered unload run → restart CP on the same course.
+            -- AutoDrive took the vehicle away mid-field and has brought it back.
             if queue.cpRestartPending then
                 queue.cpRestartPending = false
                 queue.cpStopTimer = 0
-                local job = queue.jobs[queue.currentJobIndex]
-                if job ~= nil then
-                    FieldQueue.vlog(string.format("[FieldQueue] Restarting CP after AD unload run for %s", self:getFullName()))
-                    FieldQueue:startCpForJob(self, job.cpCourseName)
-                end
+                FieldQueueSpec.resumeAfterAdTrip(self, queue)
                 return
             end
 
@@ -402,6 +522,10 @@ function FieldQueueSpec:onUpdate(dt)
             end
         else
             queue.cpStopTimer = 0
+            -- Courseplay is working, so there is nothing to restart. Left set, a stale flag would
+            -- turn Courseplay's next stop for any other reason into a restart instead of a report.
+            queue.cpRestartPending = false
+            FieldQueueSpec.checkImplementsTurnedOn(self, queue, dt)
         end
     end
 
@@ -433,32 +557,10 @@ function FieldQueueSpec:onUpdate(dt)
         return
     end
 
-    -- UNLOADER_WAIT: parked at (or driving to) the wait point. Engage AD MODE_UNLOAD the moment the
-    -- harvester is actually cutting our field; AD then owns serving + dumping + the early-call rotation.
-    if queue.state == FieldQueue.STATE.UNLOADER_WAIT then
-        local job = queue.jobs[queue.currentJobIndex]
-        if job ~= nil and FieldQueue:harvesterWorkingField(job.adTargetName) then
-            FieldQueue.vlog(string.format("[FieldQueue][UL] %s ENGAGE (harvester cutting '%s')",
-                self:getFullName() or "vehicle", tostring(job.adTargetName)))
-            FieldQueue:startUnloaderServe(self, queue, job)
-        end
-        return
-    end
-
-    -- UNLOADER_CYCLE: serving via AD. Just confirm MODE_UNLOAD actually started; completion/recall is
-    -- driven by the harvester's finish signal (holdUnloaders / notifyUnloaders), not polled here, and
-    -- AD's own dump/return stops mid-cycle must be ignored.
-    if queue.state == FieldQueue.STATE.UNLOADER_CYCLE then
-        if self.ad == nil or self.ad.stateModule == nil then return end
-        if not queue.adWasActive then
-            queue.adWaitTime = (queue.adWaitTime or 0) + dt
-            if self.ad.stateModule:isActive() then
-                queue.adWasActive = true
-                queue.adWaitTime  = 0
-            elseif queue.adWaitTime > 30000 then
-                FieldQueue:handleError(self, g_i18n:getText("fq_errUnloaderNoStart"))
-            end
-        end
+    -- Combine unloader, held, on its way, or serving: FieldQueue:ulUpdate decides when it may go to
+    -- the harvester's field; AutoDrive does the serving.
+    if queue.state == FieldQueue.STATE.UNLOADER_WAIT or queue.state == FieldQueue.STATE.UNLOADER_CYCLE then
+        FieldQueue:ulUpdate(self, queue, dt)
         return
     end
 
@@ -491,8 +593,20 @@ function FieldQueueSpec:onUpdate(dt)
         local cpActive = self.getIsCpActive ~= nil and self:getIsCpActive()
         if adActive or cpActive then
             queue.fertilizeStallTimer = 0
+            queue.cycleRescueTried    = false
         else
             queue.fertilizeStallTimer = (queue.fertilizeStallTimer or 0) + dt
+            -- Dedicated server only: AutoDrive's hand-off to Courseplay calls startCpAtLastWp on
+            -- the server, which is refused there for the reason given at FieldQueue:startCpOnServer.
+            -- Both helpers idle for a few seconds with a course on the vehicle is that refusal;
+            -- start Courseplay the way that works. Once per idle spell, so a genuine stall still
+            -- reaches the error below.
+            if g_dedicatedServer ~= nil and not queue.cycleRescueTried and queue.fertilizeStallTimer > 4000
+                    and self.hasCpCourse ~= nil and self:hasCpCourse() then
+                queue.cycleRescueTried = true
+                -- The first start on the field, and every start after fetching lime or fertiliser.
+                FieldQueue:resumeCpAfterTrip(self, queue)
+            end
             if queue.fertilizeStallTimer > 45000 then
                 queue.fertilizeStallTimer = 0
                 FieldQueue:handleError(self, g_i18n:getText("fq_errFertStall"))

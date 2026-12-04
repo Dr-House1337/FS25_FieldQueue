@@ -66,6 +66,7 @@
         <text name="input_FQ_SUPPLY_NEXT" text="FieldQueue: Zubringer zum nächsten Feld"/>
         <text name="input_FQ_SUPPLY_END" text="FieldQueue: Zubringer Rückfahrt / Ende"/>
         <text name="fq_notifAllJobsDone" text="Alle Jobs abgeschlossen!"/>
+        <text name="fq_notifSeedLocked" text="%s lässt sich nicht umstellen (es sät %s, gewünscht %s) - das Feld wird mit dem geladenen Saatgut gesät"/>
         <text name="fq_errNoJobs" text="Keine Jobs in der Queue!"/>
         <text name="fq_errAlreadyRunning" text="Queue läuft bereits!"/>
         <text name="fq_errNoAutoDrive" text="AutoDrive ist auf diesem Fahrzeug nicht verfügbar!"/>
@@ -86,7 +87,7 @@
         <text name="fq_mapLblMarkers" text="AutoDrive-Ziele"/>
         <text name="fq_mapLblCourses" text="Gespeicherte Kurse"/>
         <text name="fq_mapLblVehicle" text="Arbeitsfahrzeug"/>
-        <text name="fq_mapHintPick" text="Ein Feld auf der Karte anklicken, um es auszuwählen."/>
+        <text name="fq_mapHintPick" text="Feld anklicken zum Auswählen - Rechtsklick fügt es direkt hinzu."/>
         <text name="fq_mapLblQueue" text="Warteschlange"/>
         <text name="fq_mapBtnAdd" text="Feld hinzufügen"/>
         <text name="fq_mapBtnRemove" text="Entfernen"/>
@@ -95,6 +96,8 @@
         <text name="fq_mapLblMode" text="Modus"/>
         <text name="fq_mapLblTarget" text="Feld-Ziel"/>
         <text name="fq_mapLblFill" text="Füllgut"/>
+        <text name="fq_mapLblSeed" text="Fruchtart"/>
+        <text name="fq_mapSeedKeep" text="wie eingestellt (%s)"/>
         <text name="fq_mapLblCourse" text="Kurs"/>
         <text name="fq_mapRoleUnload" text="Abladen bei"/>
         <text name="fq_mapRoleFillup" text="Befüllen bei"/>
@@ -145,7 +148,100 @@
         <text name="fq_savedStored" text="Als '%s' gespeichert"/>
         <text name="fq_mapBtnContinue" text="Fortsetzen (%d/%d)"/>
         <text name="fq_mapBtnAdopt" text="Laufenden Job übernehmen (%d/%d)"/>
-        <text name="fq_mapLblReturn" text="Rückkehr zu"/>
+        <text name="fq_mapLblReturn" text="Rückkehr am Ende"/>
         <text name="fq_mapLblWait" text="Warteposition"/>
+        <text name="fq_coursesTitle" text="Kurse"/>
+        <text name="fq_coursesLblList" text="Gespeicherte Kurse"/>
+        <text name="fq_coursesLblDetail" text="Details"/>
+        <text name="fq_coursesEmpty" text="noch keine Kurse gespeichert - sie werden beim Start einer Queue erzeugt"/>
+        <text name="fq_coursesBtnDelete" text="Kurs löschen"/>
+        <text name="fq_coursesBtnRegen" text="Für Fahrzeug neu erzeugen"/>
+        <text name="fq_coursesBtnCapture" text="Kurs vom Fahrzeug übernehmen"/>
+        <text name="fq_coursesDeleteAsk" text="Den %.1f m-Kurs für %s löschen? Er wird bei Bedarf neu erzeugt."/>
+        <text name="fq_coursesDeleted" text="%.1f m-Kurs für %s gelöscht"/>
+        <text name="fq_coursesHint" text="Je Feld und Arbeitsbreite im Spielstand gespeichert. Eine Queue nutzt einen passenden Kurs wieder; löschen, damit er neu erzeugt wird."/>
+        <text name="fq_coursesClientHint" text="Multiplayer: das ist die Bibliothek des Servers. Neu erzeugen und Übernehmen schicken den neuen Kurs an den Server."/>
+        <text name="fq_coursesNoVehicle" text="Kein Arbeitsfahrzeug - Neu erzeugen und Übernehmen brauchen eins (auf der Kartenseite wählen)"/>
+        <text name="fq_coursesNoWidth" text="Dieses Fahrzeug hat keine Courseplay-Arbeitsbreite"/>
+        <text name="fq_coursesGenerating" text="Erzeuge %s mit %.1f m..."/>
+        <text name="fq_coursesGenerated" text="%s mit %.1f m erzeugt (%d Wegpunkte)"/>
+        <text name="fq_coursesGenNewWidth" text="%s mit %.1f m erzeugt (%d Wegpunkte) - neben dem %.1f m-Kurs abgelegt, nicht an seiner Stelle"/>
+        <text name="fq_coursesGenFailed" text="Konnte nicht erzeugen: %s"/>
+        <text name="fq_coursesCaptured" text="Kurs des Fahrzeugs für %s mit %.1f m abgelegt (%d Wegpunkte)"/>
+        <text name="fq_coursesCaptureFailed" text="Kurs konnte nicht übernommen werden: %s"/>
+        <text name="fq_coursesDetail" text="%s  |  %.1f m  |  %d Wegpunkte  |  %s von %s, Tag %d"/>
+        <text name="fq_coursesOriginGenerated" text="erzeugt"/>
+        <text name="fq_coursesOriginCaptured" text="übernommen"/>
+        <text name="fq_coursesOriginSynced" text="empfangen"/>
+        <text name="fq_coursesOriginLoaded" text="geladen"/>
+        <text name="fq_coursesBtnLoad" text="In Fahrzeug laden"/>
+        <text name="fq_coursesLoaded" text="%.1f m-Kurs für %s in %s geladen - mit Courseplay fahren oder dort bearbeiten"/>
+        <text name="fq_coursesLoadedNotify" text="Kurs %s in %s geladen"/>
+        <text name="fq_coursesLoadFailed" text="Kurs konnte nicht geladen werden: %s"/>
+        <text name="fq_mapCourseGenerate" text="generieren mit %.1f m"/>
+        <text name="fq_mapCourseRegenerate" text="neu generieren mit %.1f m"/>
+        <text name="fq_mapCourseGenerateNoWidth" text="generieren"/>
+        <text name="fq_mapCourseOther" text="%.1f m  (%s) - andere Breite"/>
+        <text name="fq_mapRowNewCourse" text="neuer Kurs"/>
+        <text name="fq_mapEditing" text="Bearbeite %d. %s - Änderungen gelten für diesen Eintrag. Feld auf der Karte anklicken, um neue hinzuzufügen."/>
+        <text name="fq_mapEdited" text="%d. %s geändert"/>
+        <text name="fq_savedWidthReset" text="%d Kursbreite(n) eines anderen Fahrzeugs durch %.1f m dieses Fahrzeugs ersetzt"/>
+        <text name="fq_mapCourseSwather" text="%.1f m  (%s) - Schwader"/>
+        <text name="fq_mapCourseFromVehicle" text="geladener Kurs des Fahrzeugs (%.1f m)"/>
+        <text name="fq_mapCaptureFailed" text="Kurs des Fahrzeugs konnte nicht übernommen werden: %s"/>
+        <text name="input_FQ_MAP_SORT" text="Field Queue: Queue nach Entfernung sortieren"/>
+        <text name="fq_mapBtnSort" text="Nach Entfernung sortieren"/>
+        <text name="fq_mapSorted" text="%d Felder nach Entfernung sortiert"/>
+        <text name="fq_mapBtnContinueChanged" text="Mit Änderungen fortsetzen (%d/%d)"/>
+        <text name="fq_mapBtnRestartChanged" text="Mit Änderungen neu starten (%d Jobs)"/>
+        <text name="fq_mapBtnContinueFrom" text="Ab Job %d fortsetzen"/>
+        <text name="fq_statusField" text="Feld %s"/>
+        <text name="fq_statusJob" text="Job %d/%d"/>
+        <text name="fq_statusWorking" text="bearbeitet %s"/>
+        <text name="fq_statusDriving" text="fährt zu %s"/>
+        <text name="fq_statusReturning" text="Rückfahrt"/>
+        <text name="fq_statusWaiting" text="wartet bei %s"/>
+        <text name="fq_statusUnloading" text="entlädt bei %s"/>
+        <text name="fq_statusCycling" text="auf %s (Zyklus)"/>
+        <text name="fq_statusError" text="Fehler: %s"/>
+        <text name="fq_statusErrorNoText" text="mit Fehler gestoppt"/>
+        <text name="fq_statusFinished" text="alle Jobs erledigt"/>
+        <text name="fq_statusPaused" text="pausiert vor %s"/>
+        <text name="fq_statusReady" text="%d Job(s), nicht gestartet"/>
+        <text name="fq_fleetTitle" text="Fuhrpark"/>
+        <text name="fq_fleetLblList" text="Fahrzeuge"/>
+        <text name="fq_fleetLblDetail" text="Queue"/>
+        <text name="fq_fleetEmpty" text="kein Courseplay-fähiges Fahrzeug gefunden"/>
+        <text name="fq_fleetBtnShow" text="Auf Karte zeigen"/>
+        <text name="fq_fleetBtnStop" text="Queue stoppen"/>
+        <text name="fq_fleetBtnContinue" text="Fortsetzen"/>
+        <text name="fq_fleetHint" text="Jedes Fahrzeug, das eine Queue fahren kann. Auf Karte zeigen macht es zum Fahrzeug der Kartenseite."/>
+        <text name="fq_fleetRunning" text="läuft"/>
+        <text name="fq_fleetPaused" text="pausiert"/>
+        <text name="fq_fleetError" text="Fehler"/>
+        <text name="fq_fleetFinished" text="fertig"/>
+        <text name="fq_fleetReady" text="bereit"/>
+        <text name="fq_fleetIdle" text="frei"/>
+        <text name="fq_mapPickAmbiguous" text="- mehrere Fahrzeuge dort, direkt auf das Symbol klicken"/>
+        <text name="fq_mapRunningHint" text="%s arbeitet seine Queue ab - auf &quot;%s&quot; klicken, um ein anderes Fahrzeug zu planen"/>
+        <text name="fq_mapCourseNotNeeded" text="nicht nötig"/>
+        <text name="fq_statusUlWaiting" text="wartet auf %s"/>
+        <text name="fq_statusUlNoHarvester" text="wartet auf einen Häcksler für %s"/>
+        <text name="input_FQ_MAP_PICK_CREW" text="Field Queue: Abfahrer wählen"/>
+        <text name="fq_mapBtnPickCrew" text="Abfahrer"/>
+        <text name="fq_mapLblCrew" text="Abfahrer"/>
+        <text name="fq_mapCrewNone" text="keine"/>
+        <text name="fq_mapCrewSummary" text="%d  -&gt;  %s"/>
+        <text name="fq_mapCrewTitle" text="Abfahrer – %s"/>
+        <text name="fq_mapCrewDumpRow" text="Abkippen bei: %s   (ändern)"/>
+        <text name="fq_mapCrewAdded" text="%s ist jetzt Abfahrer"/>
+        <text name="fq_mapCrewRemoved" text="%s entfernt"/>
+        <text name="fq_mapCrewBusy" text="beschäftigt"/>
+        <text name="fq_mapCrewDumpSet" text="Abfahrer kippen bei %s ab"/>
+        <text name="fq_mapCrewNoDump" text="Die Abfahrer brauchen ein Abkippziel - in der Abfahrer-Liste festlegen"/>
+        <text name="input_FQ_MAP_PICK_RETURN" text="Field Queue: Rückkehr wählen"/>
+        <text name="fq_mapBtnPickReturn" text="Rückkehr"/>
+        <text name="fq_mapReturnNone" text="-   keine Rückkehr"/>
+        <text name="fq_mapVehicleOnMap" text="... oder auf der Karte anklicken"/>
     </texts>
 </l10n>

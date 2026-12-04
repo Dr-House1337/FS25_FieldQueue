@@ -69,6 +69,7 @@
                 <MultiTextOption profile="fq_settingOption" id="targetOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblTarget" text="" />
+                <Button profile="fq_rowClick" onClick="onClickRowTarget" />
             </Bitmap>
 
             <Bitmap profile="fq_settingRow" position="0px -206px">
@@ -83,12 +84,14 @@
                 <MultiTextOption profile="fq_settingOption" id="returnOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblReturn" text="" />
+                <Button profile="fq_rowClick" onClick="onClickRowReturn" />
             </Bitmap>
 
             <Bitmap profile="fq_settingRow" position="0px -282px" id="rowSecond">
                 <MultiTextOption profile="fq_settingOption" id="secondOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblSecond" text="" />
+                <Button profile="fq_rowClick" onClick="onClickRowSecond" />
             </Bitmap>
 
             <!-- Fill type and wait point share this slot deliberately: fertilising needs the one,
@@ -104,6 +107,15 @@
                 <MultiTextOption profile="fq_settingOption" id="waitOption"
                                  onClick="onSettingChanged" />
                 <Text profile="fq_settingTitle" id="lblWait" text="" />
+            </Bitmap>
+
+            <!-- Crop: only with a sowing machine attached, and in any mode (plain fieldwork as well
+                 as refilling). So it cannot have a fixed slot without leaving a hole: refreshSettings
+                 moves it up into the first free one (rowSecond's, rowFill's, or this). -->
+            <Bitmap profile="fq_settingRow" position="0px -358px" id="rowSeed">
+                <MultiTextOption profile="fq_settingOption" id="seedOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fq_settingTitle" id="lblSeed" text="" />
             </Bitmap>
 
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
@@ -135,8 +147,10 @@
                  this is shown rather than assumed. -->
             <Text profile="fq_mapLabel" position="0px -718px" text="" id="lblVehicle" />
             <Text profile="fq_mapValue" position="0px -740px" text="" id="valVehicle" />
+            <Button profile="fq_valueClick" position="0px -740px" onClick="onClickRowVehicle" />
+            <Text profile="fq_mapStatus" position="0px -764px" text="" id="valStatus" />
 
-            <Text profile="fq_mapHint"  position="0px -778px" text="" id="hint" />
+            <Text profile="fq_mapHint"  position="0px -790px" text="" id="hint" />
         </GuiElement>
 
         <!-- Destination picker. Swaps in over the editor rather than floating above it: FS25 has
@@ -149,6 +163,7 @@
             <TextInput profile="fq_pickSearch" id="pickSearch" position="0px -76px"
                        onTextChanged="onPickSearchChanged"
                        onEnterPressed="onPickSearchEnter"
+                       onEscPressed="onPickSearchEsc"
                        enterWhenClickOutside="false" maxCharacters="30" text="" />
 
             <Text profile="fq_mapHint" position="0px -118px" text="" id="pickCount" />
@@ -205,7 +220,7 @@
             <textSize value="20px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textColor value="$preset_fs25_colorMainHighlight" />
+            <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
 
         <!-- Row text. anchorTopLeft so every y offset counts down from the panel top. -->
@@ -214,17 +229,42 @@
             <textSize value="14px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textColor value="$preset_colorWhite_50" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
         </Profile>
         <Profile name="fq_mapValue" extends="fs25_textDefault" with="anchorTopLeft">
             <size value="448px 24px" />
             <textSize value="16px" />
             <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
+        <!-- Click areas over a value: a click opens the search for that row. Over a selector they
+             cover only its middle; the arrows (40 px a side) stay outside and still step. Drawn
+             transparent, with a light tint under the mouse so the area shows itself.
+             imageSliceId gui.colorPreset is REQUIRED: emptyPanel draws with sliceId "noSlice",
+             which is the WHOLE base UI atlas. Invisible at its 0 0 0 0 colour, but the hover tint
+             made the atlas show through as a faint picture behind the row (user, 2026-12-04:
+             "hovering the tractor selection, a menu or picture appears in the background"). -->
+        <Profile name="fq_rowClick" extends="emptyPanel" with="anchorMiddleRight">
+            <size value="135px 32px" />
+            <position value="-52px 0px" />
+            <imageSliceId value="gui.colorPreset" />
+            <imageHighlightedColor value="$preset_fs25_colorGreyLight_20" />
+            <imagePressedColor value="$preset_fs25_colorMainHighlight_40" />
+        </Profile>
+        <Profile name="fq_valueClick" extends="emptyPanel" with="anchorTopLeft">
+            <size value="448px 24px" />
+            <imageSliceId value="gui.colorPreset" />
+            <imageHighlightedColor value="$preset_fs25_colorGreyLight_20" />
+            <imagePressedColor value="$preset_fs25_colorMainHighlight_40" />
+        </Profile>
+        <Profile name="fq_mapStatus" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="448px 20px" />
+            <textSize value="14px" />
+            <textColor value="$preset_fs25_colorMainHighlight" />
+        </Profile>
         <Profile name="fq_mapHint" extends="fs25_textDefault" with="anchorTopLeft">
             <size value="448px 20px" />
             <textSize value="13px" />
-            <textColor value="$preset_colorWhite_50" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
         </Profile>
 
         <!-- Lists. Four rows tall: a field has one to three entrances in practice, and a box sized
@@ -268,10 +308,10 @@
         <!-- The queue list DOES respond to selection: a row is picked in order to remove or
              reorder it, so unlike the report lists above it keeps the highlight colour. -->
         <Profile name="fq_mapQueueRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
-            <imageColor value="$preset_colorMainUI_20" />
+            <imageColor value="$preset_fs25_colorGrey_50" />
             <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
-            <imageHighlightedColor value="$preset_colorMainUI_30" />
-            <alternateBackgroundColor value="$preset_colorMainUI_10" />
+            <imageHighlightedColor value="$preset_fs25_colorMainHighlight_40" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyLight_20" />
         </Profile>
         <Profile name="fq_mapList" extends="emptyPanel"
                  with="anchorStretchingYStretchingX" />
@@ -283,10 +323,10 @@
              bar. Nothing here is chosen by clicking it - the panel reports, it does not offer a
              choice - so a selection highlight is noise that reads as a button. -->
         <Profile name="fq_mapRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
-            <imageColor value="$preset_colorMainUI_20" />
-            <imageSelectedColor value="$preset_colorMainUI_20" />
-            <imageHighlightedColor value="$preset_colorMainUI_30" />
-            <alternateBackgroundColor value="$preset_colorMainUI_10" />
+            <imageColor value="$preset_fs25_colorGrey_50" />
+            <imageSelectedColor value="$preset_fs25_colorGrey_50" />
+            <imageHighlightedColor value="$preset_fs25_colorMainHighlight_40" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyLight_20" />
         </Profile>
         <Profile name="fq_mapListItemText" extends="fs25_textDefault" with="anchorStretchingYLeft">
             <size value="448px 26px" />

@@ -62,7 +62,7 @@
             <textSize value="20px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textColor value="$preset_fs25_colorMainHighlight" />
+            <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
         <Profile name="fq_savedSeparator" extends="fs25_lineSeparatorTopHighlighted"
                  with="anchorTopLeft">
@@ -73,7 +73,7 @@
             <textSize value="14px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textColor value="$preset_colorWhite_50" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
         </Profile>
         <Profile name="fq_savedValue" extends="fs25_textDefault" with="anchorTopLeft">
             <size value="840px 24px" />
@@ -83,7 +83,7 @@
         <Profile name="fq_savedHint" extends="fs25_textDefault" with="anchorTopLeft">
             <size value="840px 22px" />
             <textSize value="13px" />
-            <textColor value="$preset_colorWhite_50" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
         </Profile>
 
         <Profile name="fq_savedListBox" extends="emptyPanel" with="anchorTopLeft">
@@ -95,10 +95,10 @@
             <height value="30px" />
         </Profile>
         <Profile name="fq_savedRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
-            <imageColor value="$preset_colorMainUI_20" />
+            <imageColor value="$preset_fs25_colorGrey_50" />
             <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
-            <imageHighlightedColor value="$preset_colorMainUI_30" />
-            <alternateBackgroundColor value="$preset_colorMainUI_10" />
+            <imageHighlightedColor value="$preset_fs25_colorMainHighlight_40" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyLight_20" />
         </Profile>
         <Profile name="fq_savedListItemText" extends="fs25_textDefault"
                  with="anchorStretchingYLeft">

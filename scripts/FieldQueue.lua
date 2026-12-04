@@ -26,11 +26,20 @@ FieldQueue.STATE = {
 -- least this fill ratio after CP finishes the field ("any crop left").
 FieldQueue.FINAL_UNLOAD_MIN_FILL = 0.05
 
--- Combine-unloader mode. The unloader pre-stages at a wait point (set on the harvester's Fieldwork
--- jobs as "Unloader Wait", OUT of AD's unload mode) while the harvester drives to a field, then hands
--- to AD MODE_UNLOAD once it's cutting -- AD owns serving, dumping and the early-call rotation. See
--- FieldQueue:startUnloaderWait / :startUnloaderServe / :holdUnloaders and docs/unloader-rework.md.
-FieldQueue.ENABLE_UNLOADER = true
+-- Combine-unloader mode (adMode 5). An unloader goes to the harvester's field only once it cannot
+-- get there first, then AD MODE_UNLOAD serves, dumps and rotates the unloaders. See the
+-- combine-unloader block (FieldQueue:ulStart / :ulUpdate / :ulOnHarvesterFieldDone).
+--
+-- Offered again since the AutoDrive in use parks waiting unloaders at the field edge; FieldQueue
+-- now only makes sure they reach a field after the harvester (see the combine-unloader block).
+-- false skips mode-5 jobs with a log line and runs the rest of the queue.
+--
+-- CREW_ENABLED is the edition switch. The unloader crew needs a patched AutoDrive (waiting
+-- unloaders parked at the field edge), so the public release ships without it: build-zip.ps1
+-- -Release rewrites the line below to false. Off, the map page shows no crew row, key or list, a
+-- crew kept in a savegame is never sent out, and stand-alone mode-5 jobs are skipped.
+FieldQueue.CREW_ENABLED = true
+FieldQueue.ENABLE_UNLOADER = FieldQueue.CREW_ENABLED
 
 -- Field exit follows AutoDrive's own per-vehicle "Exit field" (exitField) setting -- there is no
 -- separate FieldQueue toggle. See startExitAndDriveLeg.
@@ -175,6 +184,14 @@ local function loadCpCourseForJob(vehicle, cpCourseName)
     elseif FieldQueue.courses[cpCourseName] ~= nil then
         vehicle:setFieldWorkCourse(FieldQueue.courses[cpCourseName])
         return true
+    elseif FieldQueueCourses ~= nil and FieldQueueCourses.library[cpCourseName] ~= nil
+            and FieldQueueCourses.library[cpCourseName].course ~= nil then
+        -- A library course named by its key, after a reload: the store was read back from the
+        -- savegame, but only the map page's start path publishes into FieldQueue.courses, so a
+        -- restored queue's resume would otherwise find nothing and wait for a client that never
+        -- comes.
+        vehicle:setFieldWorkCourse(FieldQueueCourses.library[cpCourseName].course)
+        return true
     end
     -- Expected (not an error) on a dedicated server: the course files live on the clients, so the
     -- server's disk read misses and a client loads/syncs the course instead. Keep it as debug-only.
@@ -200,10 +217,8 @@ end
 -- service the harvester (first marker = field staging, second marker = dump). Runs no
 -- CP course; FieldQueue just waits for the harvester's finish signal. Shared by the
 -- initial start (processNextJob) and the follow-to-next-field retarget.
--- Combine-unloader start lives in FieldQueue:startUnloaderServe / :startUnloaderWait (defined below,
--- after the AD-leg helpers). The unloader pre-stages at its wait point (MODE_DRIVETO) until the
--- harvester is actually cutting its field, then hands to AD MODE_UNLOAD which owns serving + dumping
--- + the early-call rotation between unloaders. See docs/unloader-rework.md.
+-- Combine-unloader start lives in FieldQueue:ulStart (the combine-unloader block, defined below the
+-- AD-leg helpers it uses).
 
 -- Our mod runs in its own Lua environment, so AutoDrive's globals (the task classes,
 -- ADGraphManager, the AutoDrive table) are invisible here. Any AD-defined function still
@@ -544,14 +559,31 @@ function FieldQueue.writeJobToXml(xmlFile, key, job)
     xmlFile:setValue(key .. "#adSecondName",   job.adSecondName or "")
     xmlFile:setValue(key .. "#fillTypeName",   job.fillTypeName or "")
     xmlFile:setValue(key .. "#adWaitName",     job.adWaitName or "")
+    xmlFile:setValue(key .. "#seedFruit",      job.seedFruit or "")
+    -- Field and width are what the map page needs to show the job back after a reload.
+    xmlFile:setValue(key .. "#fieldKey",       job.fieldKey or "")
+    xmlFile:setValue(key .. "#courseWidth",    type(job.courseWidth) == "number" and job.courseWidth or 0)
 end
 
 function FieldQueue.readJobFromXml(xmlFile, key)
     local adTargetName = xmlFile:getValue(key .. "#adTargetName")
     if adTargetName == nil or adTargetName == "" then return nil end
+    -- Both absent from saves written before the map page existed; buildJob tolerates nil.
+    local fieldKey = xmlFile:getValue(key .. "#fieldKey", "")
+    if fieldKey == "" then fieldKey = nil end
+    local courseWidth = xmlFile:getValue(key .. "#courseWidth", 0)
+    if courseWidth == 0 then courseWidth = nil end
+    if fieldKey == nil then
+        -- A save from before the field was persisted: recover it from a library course name, so
+        -- the next save carries it.
+        fieldKey, courseWidth = FieldQueue.jobFieldInfo({
+            cpCourseName = xmlFile:getValue(key .. "#cpCourseName", ""), courseWidth = courseWidth })
+    end
     -- nil vehicle: a restored job keeps its stored reverseOnField rather than re-reading whatever
     -- the tractor is doing now.
     return FieldQueue:buildJob(nil, {
+        fieldKey       = fieldKey,
+        courseWidth    = courseWidth,
         adTargetName   = adTargetName,
         cpCourseName   = xmlFile:getValue(key .. "#cpCourseName", ""),
         reverseOnField = xmlFile:getValue(key .. "#reverseOnField", false),
@@ -560,6 +592,7 @@ function FieldQueue.readJobFromXml(xmlFile, key)
         adSecondName   = xmlFile:getValue(key .. "#adSecondName", ""),
         fillTypeName   = xmlFile:getValue(key .. "#fillTypeName", ""),
         adWaitName     = xmlFile:getValue(key .. "#adWaitName", ""),
+        seedFruit      = xmlFile:getValue(key .. "#seedFruit", ""),
     })
 end
 
@@ -662,6 +695,7 @@ function FieldQueue:saveQueueToFile(vehicle, queueName)
         setXMLString(xmlFile, key .. "#adSecondName",   job.adSecondName or "")
         setXMLString(xmlFile, key .. "#fillTypeName",   job.fillTypeName or "")
         setXMLString(xmlFile, key .. "#adWaitName",     job.adWaitName or "")
+        setXMLString(xmlFile, key .. "#seedFruit",      job.seedFruit or "")
     end
     saveXMLFile(xmlFile)
     delete(xmlFile)
@@ -736,6 +770,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
         local adSecond   = getXMLString(xmlFile, baseKey .. "#adSecondName") or ""
         local fillType   = getXMLString(xmlFile, baseKey .. "#fillTypeName") or ""
         local adWait     = getXMLString(xmlFile, baseKey .. "#adWaitName") or ""  -- "" for pre-update recipes
+        local seedFruit  = getXMLString(xmlFile, baseKey .. "#seedFruit") or ""
         table.insert(queue.jobs, self:buildJob(nil, {
             adTargetName   = adName,
             cpCourseName   = cpName,
@@ -745,6 +780,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
             adSecondName   = adSecond,
             fillTypeName   = fillType,
             adWaitName     = adWait,
+            seedFruit      = seedFruit,
         }))
         i = i + 1
     end
@@ -776,16 +812,89 @@ function FieldQueue:getOrCreateQueue(vehicle)
     return self.queues[vehicle]
 end
 
+-- The waypoint Courseplay would continue the field at if it stopped now -- its own answer
+-- (AIDriveStrategyFieldWorkCourse:getBestWaypointToContinueFieldWork: a few metres before where it
+-- is), or nil when it is not working a field course (driving to the start, or not running).
+function FieldQueue.cpContinueWaypoint(vehicle)
+    if vehicle == nil or vehicle.getCpDriveStrategy == nil then return nil end
+    local okS, strategy = pcall(function() return vehicle:getCpDriveStrategy() end)
+    if not okS or strategy == nil or strategy.getBestWaypointToContinueFieldWork == nil then return nil end
+    local okIx, ix = pcall(function() return strategy:getBestWaypointToContinueFieldWork() end)
+    if okIx and type(ix) == "number" then return ix end
+    return nil
+end
+
+-- Continue Courseplay where it stopped, after AutoDrive took the vehicle away and brought it back:
+-- fetching lime or fertiliser, refuelling, a repair. Server only.
+--
+-- "Continue" is Courseplay's start-at-the-last-waypoint job. It starts at the waypoint Courseplay
+-- remembered when it stopped; with nothing remembered it silently starts at the FIRST waypoint,
+-- the whole field again. That memory is Courseplay's and is trusted, not overridden: on the user's
+-- server it held across every lime trip (log of 2026-11-23, five of five -- each time Courseplay's
+-- remaining time was shorter after the trip than before). A suspected "starts from the beginning
+-- after fetching lime" turned out to be the empty server running at 5 loops per second (see
+-- installServerRateGuard). The line printed here says where it will start, so a log shows at once
+-- if the memory ever does get lost.
+function FieldQueue:resumeCpAfterTrip(vehicle, queue)
+    local at = nil
+    if vehicle.getCpLastRememberedWaypointIx ~= nil then
+        local ok, ix = pcall(function() return vehicle:getCpLastRememberedWaypointIx() end)
+        if ok and type(ix) == "number" then at = ix end
+    end
+    print(string.format("[FieldQueue] %s: Courseplay %s (job %d/%d)", vehicle:getFullName() or "vehicle",
+        at ~= nil and string.format("continues the field at waypoint %d", at) or "starts the field at its first waypoint",
+        queue.currentJobIndex or 0, #queue.jobs))
+    return self:startCpOnServer(vehicle, true)
+end
+
+-- Every AI job stop on the server, whoever asked for it: prepended to AISystem.stopJob.
+--
+-- WHY there and not on the vehicle: a player on a CLIENT who stops Courseplay calls
+-- stopCurrentAIJob on the client, which sends AIJobStopEvent, and the server runs
+-- aiSystem:stopJob(job, message) straight from the event -- the server-side vehicle's
+-- stopCurrentAIJob is never called. Hooked there (as it was), such a stop went unnoticed, CP was
+-- simply gone, and the queue reported "Courseplay stopped - queue aborted" and could not be
+-- continued. Seen on the user's server 2026-10-25: three stops by hand, three "errors".
+--
+-- Logs why the job ended (the game only shows it as a notification to whoever is connected), and
+-- treats a stop by a player as a stop of the queue: before the job ends, so CP's onCpFinished
+-- finds the queue stopped instead of advancing it to the next field.
+function FieldQueue.onAiJobStop(aiSystem, job, aiMessage)
+    if job == nil or g_currentMission == nil or not g_currentMission:getIsServer() then return end
+    for vehicle, queue in pairs(FieldQueue.queues) do
+        if queue ~= nil and queue.isRunning and vehicle.getJob ~= nil and vehicle:getJob() == job then
+            local ok, cls = pcall(function() return ClassUtil.getClassNameByObject(aiMessage) end)
+            if not ok or cls == nil then cls = aiMessage ~= nil and tostring(aiMessage.name) or "no message" end
+            local okText, text = pcall(function() return aiMessage:getMessage(job) end)
+            -- Where the work stood, for the log only. Asked of the live strategy now: this runs
+            -- before the job is torn down.
+            local leftAt = FieldQueue.cpContinueWaypoint(vehicle)
+            print(string.format("[FieldQueue] %s: AI job ends (%s%s), queue state %s, job %d/%d%s",
+                vehicle:getFullName() or "vehicle", tostring(cls),
+                (okText and text ~= nil and text ~= "") and (": " .. text) or "",
+                tostring(queue.state), queue.currentJobIndex or 0, #queue.jobs,
+                leftAt ~= nil and string.format(", at waypoint %d", leftAt) or ""))
+            if aiMessage ~= nil and aiMessage.isa ~= nil and AIMessageSuccessStoppedByUser ~= nil
+                    and aiMessage:isa(AIMessageSuccessStoppedByUser) then
+                FieldQueue:stopQueue(vehicle, true)
+            end
+            return
+        end
+    end
+end
+
 function FieldQueue:handleError(vehicle, message)
     local queue = self:getOrCreateQueue(vehicle)
     queue.isRunning = false
     queue.state = FieldQueue.STATE.ERROR
+    queue.lastError = message   -- shown on the map page and the fleet page; nobody may have been there to see the notification
     local vehicleName = vehicle:getFullName() or "vehicle"
     g_currentMission:addIngameNotification(
         FSBaseMission.INGAME_NOTIFICATION_CRITICAL,
         string.format("[FieldQueue] %s: %s", vehicleName, message)
     )
     print(string.format("[FieldQueue] ERROR - %s: %s", vehicleName, message))
+    if FieldQueue.isHarvester(vehicle) and g_currentMission:getIsServer() then self:ulPauseCrew(vehicle) end
     self:broadcastQueueState(vehicle)
 end
 
@@ -827,11 +936,180 @@ function FieldQueue:buildJob(vehicle, spec)
         adSecondName   = spec.adSecondName or "",
         fillTypeName   = spec.fillTypeName or "",
         adWaitName     = spec.adWaitName or "",   -- combine-unloader: crew wait spot (optional)
+        -- The crop a sowing machine is set to before this field ("" = leave it as it is). A fruit
+        -- type NAME, not an index: indices differ between maps and mod sets, names do not.
+        seedFruit      = spec.seedFruit or "",
         reverseOnField = reverseOnField,
         -- Which field this came from, when it was built from the map. Nothing in the runner reads
         -- it; it is here so a queue can later be re-resolved from fields rather than marker names.
         fieldKey       = spec.fieldKey,
+        -- Likewise the width the course exists at; nil when the job was not built from the map.
+        courseWidth    = (type(spec.courseWidth) == "number" and spec.courseWidth > 0)
+                         and spec.courseWidth or nil,
     }
+end
+
+--------------------------------------------------------
+-- Crop per field (sowing machines)
+--------------------------------------------------------
+-- A queue sows several fields; each may need another crop. The crop is a property of the sowing
+-- machine (SowingMachine: spec.seeds, the crops it can sow; spec.currentSeed, the selected one),
+-- so a job carries the crop it wants and the runner selects it when the job is dispatched.
+
+-- Every sowing machine in the vehicle's combination (the tractor itself for a self-propelled one).
+function FieldQueue.sowingMachines(vehicle)
+    local out = {}
+    if vehicle == nil then return out end
+    local list = { vehicle }
+    if vehicle.getChildVehicles ~= nil then
+        local ok, children = pcall(function() return vehicle:getChildVehicles() end)
+        if ok and type(children) == "table" then list = children end
+    end
+    for _, v in ipairs(list) do
+        if v ~= nil and v.spec_sowingMachine ~= nil and type(v.spec_sowingMachine.seeds) == "table" then
+            table.insert(out, v)
+        end
+    end
+    return out
+end
+
+-- The crops the vehicle's sowing machines can sow: { name = "WHEAT", title = "Wheat" }, sorted by
+-- title. Empty without a sowing machine -- which is what hides the crop row on the map page.
+function FieldQueue.seedChoices(vehicle)
+    local out, seen = {}, {}
+    if g_fruitTypeManager == nil then return out end
+    for _, machine in ipairs(FieldQueue.sowingMachines(vehicle)) do
+        for _, fruitIndex in ipairs(machine.spec_sowingMachine.seeds) do
+            local fruit = g_fruitTypeManager:getFruitTypeByIndex(fruitIndex)
+            if fruit ~= nil and fruit.name ~= nil and not seen[fruit.name] then
+                seen[fruit.name] = true
+                local title = fruit.name
+                local fillType = g_fruitTypeManager:getFillTypeByFruitTypeIndex(fruitIndex)
+                if fillType ~= nil and fillType.title ~= nil then title = fillType.title end
+                table.insert(out, { name = fruit.name, title = title })
+            end
+        end
+    end
+    table.sort(out, function(a, b) return a.title < b.title end)
+    return out
+end
+
+-- The crop a machine has selected, as a fruit type name, or nil.
+function FieldQueue.selectedSeed(machine)
+    local spec = machine ~= nil and machine.spec_sowingMachine or nil
+    if spec == nil or g_fruitTypeManager == nil then return nil end
+    local fruit = g_fruitTypeManager:getFruitTypeByIndex(spec.seeds[spec.currentSeed or 1])
+    return fruit ~= nil and fruit.name or nil
+end
+
+-- Server side, when a job is dispatched. setSeedFruitType without noEventSend broadcasts the change
+-- (SetSeedIndexEvent), so every client shows it too.
+--
+-- The machine may refuse: getIsSeedChangeAllowed is false during some missions, and Realistic
+-- Seeder locks the crop to the seed in the hopper as long as it holds crop-specific seed
+-- ("SEEDS_WHEAT" sows wheat, whatever is selected). Then the field is sown with what is loaded;
+-- the queue goes on, and the log and a notification say so.
+function FieldQueue:applySeedForJob(vehicle, job)
+    if job == nil or job.seedFruit == nil or job.seedFruit == "" then return end
+    local machines = FieldQueue.sowingMachines(vehicle)
+    if #machines == 0 then return end
+    local fruit = g_fruitTypeManager ~= nil and g_fruitTypeManager:getFruitTypeByName(job.seedFruit) or nil
+    local name = vehicle.getFullName ~= nil and vehicle:getFullName() or "vehicle"
+    if fruit == nil then
+        print(string.format("[FieldQueue] %s: crop '%s' does not exist on this map - the sowing machine keeps its crop",
+            name, tostring(job.seedFruit)))
+        return
+    end
+    for _, machine in ipairs(machines) do
+        local spec = machine.spec_sowingMachine
+        local offers = false
+        for _, idx in ipairs(spec.seeds) do
+            if idx == fruit.index then offers = true break end
+        end
+        local current = FieldQueue.selectedSeed(machine)
+        local machineName = machine.getName ~= nil and machine:getName() or "sowing machine"
+        if current == fruit.name then
+            print(string.format("[FieldQueue] %s: %s already sows %s", name, machineName, fruit.name))
+        elseif not offers then
+            print(string.format("[FieldQueue] %s: %s cannot sow %s - it keeps %s", name, machineName,
+                fruit.name, tostring(current)))
+        else
+            local allowed = true
+            if machine.getIsSeedChangeAllowed ~= nil then
+                local ok, a = pcall(function() return machine:getIsSeedChangeAllowed() end)
+                allowed = not ok or a ~= false
+            end
+            if allowed then
+                machine:setSeedFruitType(fruit.index)
+                print(string.format("[FieldQueue] %s: %s set to %s (was %s)", name, machineName,
+                    fruit.name, tostring(current)))
+            else
+                local msg = string.format(g_i18n:getText("fq_notifSeedLocked"), machineName,
+                    tostring(current), fruit.name)
+                print(string.format("[FieldQueue] %s: %s", name, msg))
+                -- Shown here (single player, listen host) and sent to every client: on a
+                -- dedicated server a notification raised here would reach nobody.
+                if g_currentMission ~= nil and g_currentMission.addIngameNotification ~= nil then
+                    g_currentMission:addIngameNotification(FSBaseMission.INGAME_NOTIFICATION_INFO,
+                        string.format("[FieldQueue] %s: %s", name, msg))
+                end
+                if g_server ~= nil and FQNotifyEvent ~= nil then
+                    g_server:broadcastEvent(FQNotifyEvent.new(string.format("%s: %s", name, msg)))
+                end
+            end
+        end
+    end
+end
+
+-- Which field a job belongs to, and at what course width.
+--
+-- Jobs built on the map page carry both. Jobs restored from a savegame written before those were
+-- persisted carry only the course name -- and a library course name IS the field key and the
+-- width ("game:123@5.0"), so it is recovered from there. A hand-named Courseplay course ("Feld 12
+-- Grubber") yields nothing, which is right: the map page cannot show a field it cannot identify.
+function FieldQueue.jobFieldInfo(job)
+    if job == nil then return nil, nil end
+    local width = job.courseWidth
+    if type(width) ~= "number" or width <= 0 then width = nil end
+    local name = tostring(job.cpCourseName or "")
+    if job.fieldKey ~= nil and job.fieldKey ~= "" then
+        if width == nil then width = tonumber(name:match("@([%d%.]+)$")) end
+        return job.fieldKey, width
+    end
+    local key, w = name:match("^(.+)@([%d%.]+)$")
+    if key == nil then return nil, width end
+    return key, width or tonumber(w)
+end
+
+-- The map page's draft form of a running or restored queue, so the page shows the queue the
+-- vehicle actually has instead of an empty list beside a "Continue (2/3)" button.
+--
+-- The runner stores unset names as "" (MP serialisation cannot carry nil) while the page treats
+-- nil as unset, so they are translated back. Jobs whose field cannot be identified are dropped:
+-- nothing on the map page could act on them.
+function FieldQueue.draftFromJobs(jobs)
+    local out = {}
+    local function opt(s)
+        if s == nil or s == "" then return nil end
+        return s
+    end
+    for _, job in ipairs(jobs or {}) do
+        local key, width = FieldQueue.jobFieldInfo(job)
+        if key ~= nil then
+            table.insert(out, {
+                fieldKey     = key,
+                adMode       = job.adMode or 1,
+                adTargetName = opt(job.adTargetName),
+                adSecondName = opt(job.adSecondName),
+                fillTypeName = opt(job.fillTypeName),
+                adReturnName = opt(job.adReturnName),
+                adWaitName   = opt(job.adWaitName),
+                seedFruit    = opt(job.seedFruit),
+                courseWidth  = width,
+            })
+        end
+    end
+    return out
 end
 
 function FieldQueue:addJob(vehicle, adTargetName, cpCourseName, adReturnName, adMode, adSecondName, fillTypeName, adWaitName)
@@ -907,7 +1185,7 @@ end
 -- already on the vehicle via setFieldWorkCourse (which syncs itself). A client reaching this would
 -- have to ship whole courses through an event, so it asks the server to run the existing per-job
 -- path instead.
-function FieldQueue:startQueueFromJobs(vehicle, jobs)
+function FieldQueue:startQueueFromJobs(vehicle, jobs, keepProgress)
     if vehicle == nil or jobs == nil or #jobs == 0 then return false end
 
     -- On a client the courses exist only HERE: Courseplay's generator ran on this machine, so the
@@ -919,7 +1197,9 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
         local sent = 0
         for _, j in ipairs(jobs) do
             local course = j.cpCourseName ~= nil and self.courses[j.cpCourseName] or nil
-            if course ~= nil and j.fieldKey ~= nil then
+            -- A body fetched from the server to look at is the server's already.
+            local entry = j.cpCourseName ~= nil and FieldQueueCourses.library[j.cpCourseName] or nil
+            if course ~= nil and j.fieldKey ~= nil and not (entry ~= nil and entry.fromServer) then
                 conn:sendEvent(FQCourseSyncEvent.new(vehicle, j.fieldKey, j.courseWidth or 0,
                     course, vehicle.getName ~= nil and vehicle:getName() or "?"))
                 sent = sent + 1
@@ -927,8 +1207,24 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
         end
         FieldQueue.vlog(string.format("[FieldQueue] Sent %d course(s) to the server, requesting start",
             sent))
-        conn:sendEvent(FQStartFromJobsEvent.new(vehicle, jobs))
+        conn:sendEvent(FQStartFromJobsEvent.new(vehicle, jobs, keepProgress))
         return true
+    end
+
+    -- The courses a rake drives are where the swaths lie: mark them, so a pickup (chopper, forage
+    -- wagon, baler) is given them by default (FieldQueueCourses:defaultFor). Marked here as well
+    -- as when a course is made, so courses filed before the mark existed learn it the first time
+    -- the swather works them.
+    if FieldQueueCourses ~= nil and FieldQueueCourses.hasWindrower(vehicle) then
+        local marked = false
+        for _, j in ipairs(jobs) do
+            local e = j.cpCourseName ~= nil and FieldQueueCourses.library[j.cpCourseName] or nil
+            if e ~= nil and not e.windrower then
+                e.windrower = true
+                marked = true
+            end
+        end
+        if marked then FieldQueueCourses:changed(nil) end
     end
 
     local queue = self:getOrCreateQueue(vehicle)
@@ -937,13 +1233,30 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
         return false
     end
 
-    queue.jobs = {}
+    local newJobs = {}
     for _, j in ipairs(jobs) do
-        table.insert(queue.jobs, self:buildJob(vehicle, j))
+        table.insert(newJobs, self:buildJob(vehicle, j))
     end
-    queue.currentJobIndex = 1
-    queue.resumable = false
-    queue.state = FieldQueue.STATE.IDLE
+
+    -- "Continue with changes": a paused queue whose list was edited in the menu keeps its place
+    -- when every job up to and including the current one is unchanged -- adding a field at the
+    -- end, or reordering the ones still to come, must not send the tractor back to job 1. Any
+    -- change at or before the current job means the place no longer exists, so it starts over.
+    local kept = false
+    if keepProgress and queue.resumable and #queue.jobs > 0 then
+        local same = FieldQueue.unchangedPrefix(queue.jobs, newJobs)
+        kept = (queue.currentJobIndex or 1) <= same
+    end
+    queue.jobs = newJobs
+    queue.lastError = nil
+    if kept then
+        print(string.format("[FieldQueue] Queue changed for %s, continuing at job %d/%d",
+            vehicle:getFullName() or "vehicle", queue.currentJobIndex, #queue.jobs))
+    else
+        queue.currentJobIndex = 1
+        queue.resumable = false
+        queue.state = FieldQueue.STATE.IDLE
+    end
 
     self:broadcastQueueState(vehicle)
     self:startQueue(vehicle)
@@ -958,9 +1271,9 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs)
     return true
 end
 
-function FieldQueue:startQueue(vehicle)
+function FieldQueue:startQueue(vehicle, fromJob)
     if not g_currentMission:getIsServer() then
-        g_client:getServerConnection():sendEvent(FQStartQueueEvent.new(vehicle))
+        g_client:getServerConnection():sendEvent(FQStartQueueEvent.new(vehicle, fromJob))
         return
     end
     -- Refresh AD markers from AutoDrive's live graph first. On a dedicated server our cache is otherwise
@@ -983,12 +1296,21 @@ function FieldQueue:startQueue(vehicle)
         self:handleError(vehicle, g_i18n:getText("fq_errNoAutoDrive"))
         return
     end
+    queue.lastError = nil
+    -- Continue from a CHOSEN job -- the row highlighted in the menu -- rather than the one the
+    -- queue stopped at. That job is dispatched from its start, so finished work is never redone,
+    -- and a job can be skipped on purpose.
+    if fromJob ~= nil and fromJob >= 1 and fromJob <= #queue.jobs then
+        queue.currentJobIndex = fromJob
+        queue.state = FieldQueue.STATE.IDLE
+        queue.resumable = true
+    end
     -- Smart Start: if a saved/restored queue was running (resumable), continue from where
     -- it left off; otherwise start fresh from the first job.
     if queue.resumable and queue.currentJobIndex >= 1 and queue.currentJobIndex <= #queue.jobs then
         queue.resumable = false
         queue.isRunning = true
-        FieldQueue.vlog(string.format("[FieldQueue] Queue resumed for %s at job %d/%d (%s)",
+        print(string.format("[FieldQueue] Queue resumed for %s at job %d/%d (%s)",
             vehicle:getFullName() or "vehicle", queue.currentJobIndex, #queue.jobs, tostring(queue.state)))
         self:resumeJob(vehicle)
     else
@@ -999,9 +1321,12 @@ function FieldQueue:startQueue(vehicle)
         FieldQueue.vlog(string.format("[FieldQueue] Queue started for %s with %d jobs", vehicle:getFullName() or "vehicle", #queue.jobs))
         self:processNextJob(vehicle)
     end
+    -- A harvester takes its crew along.
+    if queue.isRunning and FieldQueue.isHarvester(vehicle) then self:crewStart(vehicle) end
 end
 
-function FieldQueue:stopQueue(vehicle)
+-- aiStopping: the AI job is being stopped already (FieldQueue.onAiJobStop), so do not stop it again.
+function FieldQueue:stopQueue(vehicle, aiStopping)
     if not g_currentMission:getIsServer() then
         g_client:getServerConnection():sendEvent(FQStopQueueEvent.new(vehicle))
         return
@@ -1033,7 +1358,7 @@ function FieldQueue:stopQueue(vehicle)
     end
 
     -- Courseplay runs as a base-game AI job, so it stops the same way CP's own hud button stops it.
-    if vehicle.getIsAIActive ~= nil and vehicle:getIsAIActive() then
+    if not aiStopping and vehicle.getIsAIActive ~= nil and vehicle:getIsAIActive() then
         local ok, err = pcall(function()
             vehicle:stopCurrentAIJob(AIMessageSuccessStoppedByUser.new())
         end)
@@ -1044,6 +1369,7 @@ function FieldQueue:stopQueue(vehicle)
 
     print(string.format("[FieldQueue] Queue stopped for %s (AutoDrive and Courseplay stopped too)",
         vehicle:getFullName() or "vehicle"))
+    if FieldQueue.isHarvester(vehicle) then self:ulPauseCrew(vehicle) end
     self:broadcastQueueState(vehicle)
 end
 
@@ -1082,6 +1408,7 @@ function FieldQueue:continueFromJob(vehicle, jobIndex)
     FieldQueue.vlog(string.format("[FieldQueue] Queue taking over running CP for %s from job %d/%d",
         vehicle:getFullName() or "vehicle", jobIndex, #queue.jobs))
     self:broadcastQueueState(vehicle)
+    if FieldQueue.isHarvester(vehicle) then self:crewStart(vehicle) end
 end
 
 function FieldQueue:processNextJob(vehicle)
@@ -1108,8 +1435,10 @@ function FieldQueue:processNextJob(vehicle)
         self:processNextJob(vehicle)
         return
     end
-    FieldQueue.vlog(string.format("[FieldQueue] Starting job %d/%d: AD=%s, CP=%s",
-        queue.currentJobIndex, #queue.jobs, job.adTargetName, job.cpCourseName))
+    -- Printed, not vlogged, like the two "CP done" lines below: on a dedicated server the log is all
+    -- there is, and which field a vehicle was sent to, and when, is the first thing asked of it.
+    print(string.format("[FieldQueue] %s: job %d/%d - to '%s', course '%s'", vehicle:getFullName() or "vehicle",
+        queue.currentJobIndex, #queue.jobs, tostring(job.adTargetName), tostring(job.cpCourseName)))
 
     if self.adMarkers[job.adTargetName] == nil then
         self:handleError(vehicle, string.format(g_i18n:getText("fq_errAdDestNotFound"), job.adTargetName))
@@ -1117,6 +1446,9 @@ function FieldQueue:processNextJob(vehicle)
     end
 
     setReverseDriving(vehicle, false)
+    -- The crop for this field, set now so the seeder is right before it leaves and before any
+    -- refill: Realistic Seeder decides which seed to accept by the crop selected.
+    self:applySeedForJob(vehicle, job)
 
     local hasSecondMarker = job.adSecondName ~= nil and job.adSecondName ~= ""
                             and self.adMarkers[job.adSecondName] ~= nil
@@ -1152,13 +1484,8 @@ function FieldQueue:processNextJob(vehicle)
         end
         vehicle.ad.stateModule:getCurrentMode():start()
     elseif (job.adMode or 1) == 5 and hasSecondMarker then
-        -- Combine-unloader: pre-stage at the wait point until the harvester is actually cutting this
-        -- field, then hand to AD MODE_UNLOAD (it owns serving + dumping + early-call rotation).
-        if self:harvesterWorkingField(job.adTargetName) then
-            self:startUnloaderServe(vehicle, queue, job)
-        else
-            self:startUnloaderWait(vehicle, queue, job, self:findHarvesterWaitMarker(job.adTargetName))
-        end
+        -- Combine unloader: find its harvester and go once it may (see the combine-unloader block).
+        self:ulStart(vehicle, queue, job)
     elseif (job.adMode or 1) == 3 and hasSecondMarker then
         -- Manual supplier: AD MODE_PICKUPANDDELIVER shuttles source<->field. The player advances it to
         -- the next field / ends it from the worker via a hotkey (see startSupplier / the SUPPLY events).
@@ -1261,11 +1588,33 @@ local function startDumpRun(vehicle, queue, job)
     end
 end
 
+-- The queue's return destination: where the vehicle goes once its LAST field is done, never in
+-- between. Stored on the last job (savegame and network keep their per-job field); a queue from an
+-- older version may carry it on every job or on some earlier one, so the last one set wins.
+function FieldQueue.returnOf(jobs)
+    if jobs == nil then return nil end
+    for i = #jobs, 1, -1 do
+        local r = jobs[i].adReturnName
+        if r ~= nil and r ~= "" then return r end
+    end
+    return nil
+end
+
+-- Where to drive after the current job: the return destination after the last one, else nothing
+-- (straight on to the next field).
+function FieldQueue:returnAfterJob(queue)
+    if queue == nil or queue.jobs == nil then return nil end
+    if (queue.currentJobIndex or 1) < #queue.jobs then return nil end
+    local r = FieldQueue.returnOf(queue.jobs)
+    if r ~= nil and self.adMarkers ~= nil and self.adMarkers[r] ~= nil then return r end
+    return nil
+end
+
 local function advanceAfterFieldCycle(vehicle, queue, job)
-    if job ~= nil and job.adReturnName ~= nil and job.adReturnName ~= ""
-            and FieldQueue.adMarkers[job.adReturnName] ~= nil then
-        FieldQueue.vlog(string.format("[FieldQueue] FIELD_CYCLE done, returning to '%s'...", job.adReturnName))
-        startAdLeg(vehicle, job.adReturnName, FieldQueue.STATE.AD_RETURNING, queue)
+    local ret = FieldQueue:returnAfterJob(queue)
+    if ret ~= nil then
+        FieldQueue.vlog(string.format("[FieldQueue] FIELD_CYCLE done, returning to '%s'...", ret))
+        startAdLeg(vehicle, ret, FieldQueue.STATE.AD_RETURNING, queue)
     else
         FieldQueue.vlog(string.format("[FieldQueue] FIELD_CYCLE done, next job..."))
         queue.currentJobIndex = queue.currentJobIndex + 1
@@ -1339,19 +1688,6 @@ function FieldQueue:onAdFinished(vehicle)
     if not cpStarted and g_server ~= nil then
         g_server:broadcastEvent(FQStartCpEvent.new(vehicle, job.cpCourseName))
     end
-
-    -- Now that the harvester has actually reached this field, bring its unloader crew over from
-    -- the previous field (so they don't arrive first and block the harvester's start waypoint).
-    if queue.currentJobIndex > 1 then
-        local prevJob = queue.jobs[queue.currentJobIndex - 1]
-        if prevJob ~= nil and prevJob.adTargetName ~= nil and prevJob.adTargetName ~= ""
-                and job.adTargetName ~= nil and job.adTargetName ~= "" then
-            -- Crew relocation now happens when the harvester LEAVES a field (holdUnloaders); the crew
-            -- pairs itself once it sees the harvester working the new field (staging poll in
-            -- FieldQueueSpec:onUpdate). Nothing to trigger on the harvester's arrival here.
-            local _ = prevJob
-        end
-    end
 end
 
 -- Load a CP course onto a vehicle without starting CP. Public so FQLoadCourseEvent can call it on
@@ -1361,10 +1697,89 @@ function FieldQueue:loadCpCourse(vehicle, cpCourseName)
     return loadCpCourseForJob(vehicle, cpCourseName)
 end
 
+-- Start Courseplay's fieldwork job FROM THE SERVER, without going through a player.
+--
+-- WHY NOT vehicle:startCpAtFirstWp(): that function is written for a player's machine. It sends an
+-- AIJobStartRequestEvent, and when that arrives the job's getIsStartable(connection) requires the
+-- "hireAssistant" permission FOR THAT CONNECTION (and that nobody else is using the vehicle). On a
+-- dedicated server the request travels over the server's own loopback connection, which belongs
+-- to no player, so it is rejected -- silently, and AFTER startCpAtFirstWp has already returned
+-- true. The queue then believed Courseplay was starting and never asked a client instead; the
+-- tractor stood on the field until the 30 s watchdog gave up.
+--
+-- Before the course library existed the server never got this far (it had no course file, so the
+-- load failed and a client was asked to load and start), which is why this only surfaced now.
+--
+-- What the request event does once accepted is aiSystem:startJob(job, farmId); this does exactly
+-- that with the job objects Courseplay keeps on the vehicle, prepared the way its own start
+-- functions prepare them. Whoever started the queue was authorised then; the queue acts for them.
+local function startCpJobDirect(vehicle, resume)
+    local spec = vehicle.spec_cpAIFieldWorker
+    if spec == nil then return false, "vehicle has no Courseplay field worker" end
+    local job = resume and spec.cpJobStartAtLastWp or spec.cpJobStartAtFirstWp
+    if job == nil then return false, "Courseplay job object missing" end
+    if vehicle.updateAIFieldWorkerImplementData ~= nil then
+        vehicle:updateAIFieldWorkerImplementData()
+    end
+    if vehicle.hasCpCourse == nil or not vehicle:hasCpCourse() then
+        return false, "no course on the vehicle"
+    end
+    if vehicle.getCanStartCpFieldWork ~= nil and not vehicle:getCanStartCpFieldWork() then
+        return false, "Courseplay says this vehicle cannot start fieldwork"
+    end
+    local farmId = vehicle:getOwnerFarmId()
+    job:applyCurrentState(vehicle, g_currentMission, farmId, true, false)
+    if not resume and job.getCpJobParameters ~= nil and vehicle.getCpLaneOffsetSetting ~= nil then
+        job:getCpJobParameters().laneOffset:setValue(vehicle:getCpLaneOffsetSetting():getValue())
+    end
+    job:setValues()
+    local valid, message = job:validate(false)   -- false, as Courseplay's own start passes
+    if not valid then return false, "job did not validate: " .. tostring(message) end
+    g_currentMission.aiSystem:startJob(job, farmId)
+    return true
+end
+
+-- Start (or resume) Courseplay on a vehicle that already holds its course. Server only.
+-- Returns whether Courseplay was started. Every outcome is printed, not vlogged: a silent refusal
+-- is what made this hard to find, and on a dedicated server the log is all there is.
+function FieldQueue:startCpOnServer(vehicle, resume)
+    local name = vehicle:getFullName() or "vehicle"
+    local dedicated = g_dedicatedServer ~= nil
+
+    -- With a player on this machine (single player, or the host of a listen server) Courseplay's
+    -- own start is the known-good path: the request goes over that player's connection and passes.
+    if not dedicated then
+        local ok, started = pcall(function()
+            if resume and vehicle.startCpAtLastWp ~= nil then return vehicle:startCpAtLastWp() end
+            return vehicle:startCpAtFirstWp()
+        end)
+        if ok and started then return true end
+        print(string.format("[FieldQueue] %s: Courseplay's own start %s; starting the job directly",
+            name, ok and "declined" or ("raised: " .. tostring(started))))
+    end
+
+    local ok, started, why = pcall(startCpJobDirect, vehicle, resume)
+    if ok and started then
+        print(string.format("[FieldQueue] %s: Courseplay %s (server-side start)",
+            name, resume and "resumed" or "started"))
+        return true
+    end
+    print(string.format("[FieldQueue] %s: server-side Courseplay start failed: %s",
+        name, ok and tostring(why) or tostring(started)))
+    return false
+end
+
 function FieldQueue:startCpForJob(vehicle, cpCourseName, resume, resumeWpIx)
     local q = self.queues[vehicle]
     if q ~= nil then q.cpStartTimer = 0 end  -- reset the "CP failed to start" watchdog
-    if not loadCpCourseForJob(vehicle, cpCourseName) then return false end
+    if not loadCpCourseForJob(vehicle, cpCourseName) then
+        -- A CLIENT asked to start (FQStartCpEvent) usually has no copy of a library course. The
+        -- server put it on the vehicle before asking and Courseplay synced it here, so a vehicle
+        -- that holds a course is good to go; anything else is a genuine miss.
+        if g_currentMission:getIsServer() or vehicle.hasCpCourse == nil or not vehicle:hasCpCourse() then
+            return false
+        end
+    end
     -- resume → startCpAtLastWp (continues at CP's remembered waypoint, even after a reload);
     -- fresh → startCpAtFirstWp. startCpAtLastWp falls back to the first waypoint internally
     -- when there is no remembered progress, so it is safe either way.
@@ -1376,6 +1791,11 @@ function FieldQueue:startCpForJob(vehicle, cpCourseName, resume, resumeWpIx)
         FieldQueue.vlog(string.format("[FieldQueue] CP progress restored for %s: waypoint %d",
             vehicle:getFullName() or "vehicle", resumeWpIx))
     end
+    if g_currentMission:getIsServer() then
+        return self:startCpOnServer(vehicle, resume)
+    end
+    -- On a client (asked by the server through FQStartCpEvent): this IS a player's machine, which
+    -- is what Courseplay's own start is written for.
     local success
     if resume and vehicle.startCpAtLastWp ~= nil then
         success = vehicle:startCpAtLastWp()
@@ -1388,98 +1808,291 @@ function FieldQueue:startCpForJob(vehicle, cpCourseName, resume, resumeWpIx)
     return success == true
 end
 
--- Forage-harvest crew: when a harvester finishes a field, redirect or wrap up the
--- combine-unloaders bound to that field marker. nextFieldMarker = the harvester's next
--- field (follow there) or nil (harvest done → final dump + return).
-function FieldQueue:notifyUnloaders(fieldMarker, nextFieldMarker, nextWaitMarker)
-    if fieldMarker == nil or fieldMarker == "" then return end
+-- ========================================================================================
+-- Combine unloader (adMode 5)
+-- ========================================================================================
+--
+-- An unloader serves ONE harvester across its fields. While the harvester works a field,
+-- AutoDrive's unload mode does everything: serving, the dump when full, coming back, and the
+-- hand-over between unloaders ("call next unloader at X %"). FieldQueue only decides WHEN an
+-- unloader may go to the harvester's field, so that it never gets there first: one waiting in the
+-- entrance blocks the harvester, and AutoDrive's waiting places at the field edge only exist once
+-- the harvester has worked part of its first round.
+--
+-- Between fields nobody is held on a road and nobody is sent anywhere extra:
+--   * those standing on the finished field stay there. The emptiest leaves as soon as the
+--     harvester has driven off it towards the next field -- the same route, right behind it, and
+--     AutoDrive does not overtake. The others leave once the harvester is working the next field.
+--   * one on its way to the dump finishes dumping, then waits at the dump until its route to the
+--     next field is clearly longer than what the harvester still has to drive.
+--   * one already driving back from the dump keeps going until that holds; if it reaches the old
+--     field first, it waits there with the others.
+-- The harvester is found by FIELD -- a vehicle AutoDrive itself treats as a harvester whose queue
+-- contains the unloader job's field -- so a mower or a swather working the same field never
+-- releases an unloader, and a hand-picked entrance on either side cannot break the match.
+
+FieldQueue.UL_ROUTE_FACTOR    = 1.3    -- an unloader may be this much faster than the harvester
+FieldQueue.UL_ROUTE_MARGIN    = 100    -- m on top of that
+FieldQueue.UL_LEFT_FIELD_DIST = 40     -- m between the harvester and the old field's destination
+                                       -- before the lead unloader follows it off the field
+FieldQueue.UL_POLL_MS         = 1000
+-- From the simulator (2026-10): a harvester's course starts at its field destination, which often
+-- lies just off the field, so "working the field" allows this much outside the boundary.
+FieldQueue.UL_WORKING_MARGIN  = 30     -- m
+FieldQueue.UL_GATE_DIST       = 30     -- m from a field destination: still in the entrance
+FieldQueue.UL_GATE_MAX_MS     = 60000  -- longest an unloader in the entrance is left driving before it is held
+FieldQueue.UL_LANE_DIST       = 6      -- m from an AutoDrive lane: standing on it
+FieldQueue.UL_ROUTE_POLL_MS   = 5000   -- route lengths are path searches: not every second
+
+-- A vehicle AutoDrive treats as a harvester (a combine, a self-propelled chopper, a tractor with a
+-- chopper attached) -- the flag its harvest manager pairs unloaders with.
+function FieldQueue.isHarvester(vehicle)
+    return vehicle ~= nil and vehicle.ad ~= nil and vehicle.ad.hasCombine == true
+end
+
+function FieldQueue.ulAlive(vehicle)
+    return vehicle ~= nil and vehicle.rootNode ~= nil and not vehicle.isDeleted
+end
+
+-- The harvester an unloader job belongs to: one whose queue contains the job's field. One working
+-- that field right now wins, then one whose queue runs, then any.
+function FieldQueue:ulFindHarvester(fieldKey)
+    if fieldKey == nil then return nil end
+    local best, bestRank = nil, 0
     for v, q in pairs(self.queues) do
-        if q ~= nil and q.isRunning
-                and (q.state == FieldQueue.STATE.UNLOADER_CYCLE or q.state == FieldQueue.STATE.UNLOADER_WAIT) then
-            local job = q.jobs[q.currentJobIndex]
-            if job ~= nil and (job.adMode or 1) == 5 and job.adTargetName == fieldMarker then
-                if nextFieldMarker ~= nil and nextFieldMarker ~= "" then
-                    job.adTargetName = nextFieldMarker
-                    self:startUnloaderWait(v, q, job, nextWaitMarker)
-                else
-                    FieldQueue.vlog(string.format("[FieldQueue][UL] %s finish (harvest done on '%s')",
-                        v:getFullName() or "vehicle", tostring(fieldMarker)))
-                    self:finishUnloaderJob(v)
+        if FieldQueue.ulAlive(v) and FieldQueue.isHarvester(v) and q ~= nil and q.jobs ~= nil then
+            local has = false
+            for _, j in ipairs(q.jobs) do
+                if (j.adMode or 1) ~= 5 and FieldQueue.jobFieldInfo(j) == fieldKey then
+                    has = true
+                    break
                 end
+            end
+            if has then
+                local rank = 1
+                if q.isRunning then
+                    rank = 2
+                    local cur = q.jobs[q.currentJobIndex or 1]
+                    if q.state == FieldQueue.STATE.CP_WORKING and cur ~= nil
+                            and FieldQueue.jobFieldInfo(cur) == fieldKey then
+                        rank = 3
+                    end
+                end
+                if rank > bestRank then best, bestRank = v, rank end
             end
         end
     end
+    return best
 end
 
--- When the harvester finishes a field but has more to go, recall its bound combine-unloader to the
--- wait point so it doesn't chase the harvester across the map during the road transit. It re-engages
--- (AD MODE_UNLOAD) once the harvester is actually cutting the next field (onUpdate UNLOADER_WAIT poll).
-function FieldQueue:holdUnloaders(fieldMarker, nextFieldMarker, nextWaitMarker)
-    if fieldMarker == nil or fieldMarker == "" then return end
-    for v, q in pairs(self.queues) do
-        if q ~= nil and q.isRunning
-                and (q.state == FieldQueue.STATE.UNLOADER_CYCLE or q.state == FieldQueue.STATE.UNLOADER_WAIT) then
-            local ujob = q.jobs[q.currentJobIndex]
-            if ujob ~= nil and (ujob.adMode or 1) == 5 and ujob.adTargetName == fieldMarker then
-                if nextFieldMarker ~= nil and nextFieldMarker ~= "" then
-                    -- Re-target our served field and recall to the wait point. A full trailer carries
-                    -- its load along; AD dumps it first when we re-engage MODE_UNLOAD at the new field.
-                    FieldQueue.vlog(string.format("[FieldQueue][UL] %s recall: '%s' -> '%s' (wait '%s')",
-                        v:getFullName() or "vehicle", tostring(fieldMarker), tostring(nextFieldMarker), tostring(nextWaitMarker)))
-                    ujob.adTargetName = nextFieldMarker
-                    self:startUnloaderWait(v, q, ujob, nextWaitMarker)
-                else
-                    self:finishUnloaderJob(v)
-                end
-            end
+-- The field the harvester is on or heading for (its current job, while its queue runs), that
+-- field's AutoDrive destination, and the harvester's queue.
+function FieldQueue:ulHarvesterTarget(harvester)
+    local q = harvester ~= nil and self.queues[harvester] or nil
+    if q == nil or not q.isRunning or q.jobs == nil then return nil end
+    local job = q.jobs[q.currentJobIndex or 1]
+    if job == nil then return nil end
+    return FieldQueue.jobFieldInfo(job), job.adTargetName, q
+end
+
+local function ulPosition(vehicle)
+    if vehicle == nil or vehicle.rootNode == nil then return nil, nil end
+    local ok, x, _, z = pcall(getWorldTranslation, vehicle.rootNode)
+    if ok and x ~= nil then return x, z end
+    return nil, nil
+end
+
+-- The catalogue field a vehicle stands on; nil anywhere else (road, yard, dump).
+local function ulFieldAt(vehicle)
+    local x, z = ulPosition(vehicle)
+    if x == nil then return nil end
+    local f = FieldQueueFields:getFieldAtWorldPosition(x, z, vehicle)
+    return f ~= nil and f.key or nil
+end
+
+-- The harvester is really working this field: Courseplay running and the harvester on it. Its
+-- queue saying CP_WORKING is not enough -- that is set on arrival, before Courseplay has started.
+function FieldQueue:ulHarvesterWorking(harvester, fieldKey)
+    local key, _, q = self:ulHarvesterTarget(harvester)
+    if key == nil or key ~= fieldKey then return false end
+    if q.state ~= FieldQueue.STATE.CP_WORKING or not q.cpWasActive then return false end
+    -- Within UL_WORKING_MARGIN of the boundary counts: the course starts at the field destination,
+    -- often just outside it, and a chopper waiting there for its first unloader would otherwise
+    -- wait for one that is never released.
+    local x, z = ulPosition(harvester)
+    if x == nil then return false end
+    local d = FieldQueueFields:distanceToField(fieldKey, x, z, harvester)
+    return d ~= nil and d <= FieldQueue.UL_WORKING_MARGIN
+end
+
+-- Length of the route AutoDrive would drive from a vehicle to a destination; nil if unknown.
+function FieldQueue:ulRouteLength(vehicle, markerName)
+    if vehicle == nil or markerName == nil or markerName == "" then return nil end
+    local env = getAdEnv(vehicle)
+    if env == nil or env.ADGraphManager == nil then return nil end
+    local ok, len = pcall(function()
+        local marker = env.ADGraphManager:getMapMarkerByName(markerName)
+        if marker == nil or marker.id == nil then return nil end
+        local wps = env.ADGraphManager:getPathTo(vehicle, marker.id)
+        if type(wps) ~= "table" or #wps == 0 then return nil end
+        local x, _, z = getWorldTranslation(vehicle.components[1].node)
+        local total = math.sqrt((wps[1].x - x) ^ 2 + (wps[1].z - z) ^ 2)
+        for i = 2, #wps do
+            total = total + math.sqrt((wps[i].x - wps[i - 1].x) ^ 2 + (wps[i].z - wps[i - 1].z) ^ 2)
         end
-    end
+        return total
+    end)
+    if ok then return len end
+    return nil
 end
 
--- True when some FieldQueue harvester (a non-unloader job) is actively working the given field
--- marker right now -- the staging poll uses this to know when the crew should pair to the new field.
-function FieldQueue:harvesterWorkingField(fieldMarker)
-    if fieldMarker == nil or fieldMarker == "" then return false end
-    for _, q in pairs(self.queues) do
-        if q ~= nil and q.isRunning and q.state == FieldQueue.STATE.CP_WORKING then
-            local hjob = q.jobs[q.currentJobIndex]
-            if hjob ~= nil and (hjob.adMode or 1) ~= 5 and hjob.adTargetName == fieldMarker then
-                return true
+-- Is the point within maxDist of an AutoDrive lane (a waypoint or a segment between two)?
+-- Pure, so it is tested offline. Only waypoints within 150 m are looked at.
+function FieldQueue.ulNearLane(x, z, wayPoints, maxDist)
+    local d2max = maxDist * maxDist
+    for _, wp in pairs(wayPoints or {}) do
+        if type(wp) == "table" and wp.x ~= nil and math.abs(wp.x - x) < 150 and math.abs(wp.z - z) < 150 then
+            if (wp.x - x) ^ 2 + (wp.z - z) ^ 2 <= d2max then return true end
+            for _, id in ipairs(wp.out or {}) do
+                local o = wayPoints[id]
+                if type(o) == "table" and o.x ~= nil then
+                    local vx, vz = o.x - wp.x, o.z - wp.z
+                    local len2 = vx * vx + vz * vz
+                    local t = 0
+                    if len2 > 0 then
+                        t = math.max(0, math.min(1, ((x - wp.x) * vx + (z - wp.z) * vz) / len2))
+                    end
+                    local cx, cz = wp.x + t * vx, wp.z + t * vz
+                    if (cx - x) ^ 2 + (cz - z) ^ 2 <= d2max then return true end
+                end
             end
         end
     end
     return false
 end
 
--- The wait point an unloader should pre-stage at for a given field = the wait marker set on the
--- harvester job currently bound to that field. Lets the unloader reuse the harvester's per-field
--- wait spots without its own marker; reusable when the same marker is set on several fields.
-function FieldQueue:findHarvesterWaitMarker(fieldMarker)
-    if fieldMarker == nil or fieldMarker == "" then return nil end
-    -- Find the harvester queue that includes this field (running or NOT -- the player may start the
-    -- unloader before the harvester) and return ANY wait marker set on it, so one wait spot set on a
-    -- single field is reused for the harvester's whole run.
-    for _, q in pairs(self.queues) do
-        if q ~= nil and q.jobs ~= nil then
-            local servesField, anyWait = false, nil
-            for _, hjob in ipairs(q.jobs) do
-                if (hjob.adMode or 1) ~= 5 then
-                    if hjob.adTargetName == fieldMarker then servesField = true end
-                    if anyWait == nil and hjob.adWaitName ~= nil and hjob.adWaitName ~= "" then
-                        anyWait = hjob.adWaitName
-                    end
-                end
-            end
-            if servesField and anyWait ~= nil then return anyWait end
+-- Does the rig (tractor or anything it pulls) stand on an AutoDrive lane? Held there with AD off
+-- it blocks everything using the lane -- on a field, usually the only way in and out.
+function FieldQueue:ulOnLane(vehicle)
+    local env = getAdEnv(vehicle)
+    if env == nil or env.ADGraphManager == nil then return false end
+    local ok, wps = pcall(function() return env.ADGraphManager:getWayPoints() end)
+    if not ok or type(wps) ~= "table" then return false end
+    local parts = { vehicle }
+    if vehicle.getAttachedImplements ~= nil then
+        for _, impl in ipairs(vehicle:getAttachedImplements()) do
+            if impl.object ~= nil then table.insert(parts, impl.object) end
         end
     end
-    return nil
+    for _, part in ipairs(parts) do
+        local x, z = ulPosition(part)
+        if x ~= nil and FieldQueue.ulNearLane(x, z, wps, FieldQueue.UL_LANE_DIST) then return true end
+    end
+    return false
 end
 
--- SERVE: hand the trailer to AD MODE_UNLOAD on the field marker (= the harvester's marker, so AD's
--- harvest manager pairs them) with the dump as the second marker. AD then owns serving, dumping
--- (drive to dump when full, return) and the early-call rotation between unloaders.
-function FieldQueue:startUnloaderServe(vehicle, queue, job)
+-- Within `dist` of any of these field destinations: in a field entrance.
+local function ulNearAnyMarker(vehicle, markers, dist)
+    local x, z = ulPosition(vehicle)
+    if x == nil then return false end
+    for _, name in pairs(markers or {}) do
+        if name ~= nil and name ~= "" then
+            local mx, mz = FieldQueueFields:getMarkerPosition(name, vehicle)
+            if mx ~= nil and (mx - x) ^ 2 + (mz - z) ^ 2 <= dist * dist then return true end
+        end
+    end
+    return false
+end
+
+-- May a held unloader leave for the harvester's field now? Pure, so it is tested offline.
+--   heldOn     "field" (stands on a field), "dump" (just unloaded), "start" (where its queue
+--              started) or "return" (driving back from the dump)
+--   lead       it is the one that follows the harvester off the old field
+--   working    the harvester is working its field
+--   heading    the harvester is on its way there
+--   fromHere   ...straight from the field this unloader stands on
+--   leftField  ...and has driven off it
+--   uLen,hLen  route lengths to that field: the unloader's, and what the harvester has left
+function FieldQueue.ulReleaseDecision(t)
+    if t.working then return true end
+    if not t.heading then return false end
+    if t.heldOn == "field" then
+        return t.lead == true and t.fromHere == true and t.leftField == true
+    end
+    if t.uLen == nil or t.hLen == nil then return false end
+    return t.uLen >= t.hLen * FieldQueue.UL_ROUTE_FACTOR + FieldQueue.UL_ROUTE_MARGIN
+end
+
+-- The one to follow the harvester: the emptiest, since a chopper starts filling it at once.
+function FieldQueue.ulPickLead(candidates)
+    local best = nil
+    for _, c in ipairs(candidates or {}) do
+        if best == nil or (c.fill or 0) < (best.fill or 0) then best = c end
+    end
+    return best ~= nil and best.vehicle or nil
+end
+
+-- Where AutoDrive's unload mode is, by the names that matter here; nil when it is not running.
+local function ulAdState(vehicle)
+    local ad = vehicle ~= nil and vehicle.ad or nil
+    if ad == nil or ad.stateModule == nil or not ad.stateModule:isActive() then return nil end
+    if ad.stateModule.getMode ~= nil and ad.stateModule:getMode() ~= 5 then return nil end
+    local mode = ad.modes ~= nil and ad.modes[5] or nil
+    if mode == nil or mode.state == nil then return nil end
+    for _, name in ipairs({ "DRIVE_TO_UNLOAD", "EXIT_FIELD", "WAIT_FOR_RING", "DRIVE_TO_START",
+                            "WAIT_TO_BE_CALLED" }) do
+        local st = mode["STATE_" .. name]
+        if st ~= nil and mode.state == st then return name end
+    end
+    return "OTHER"
+end
+
+-- HOLD: out of AutoDrive's unload mode and standing still, so the harvest manager cannot pair it
+-- and nothing drives it anywhere. Only ever used where standing is harmless: on a field, at the
+-- dump right after unloading, or where its queue was started.
+function FieldQueue:ulHold(vehicle, queue, heldOn, heldField, heldMarker)
+    local ul = queue.ul or {}
+    queue.ul = ul
+    ul.phase, ul.heldOn, ul.heldField, ul.heldMarker = "hold", heldOn, heldField, heldMarker
+    ul.pending, ul.nextCheck, ul.nextRoute = nil, 0, 0
+    queue.state               = FieldQueue.STATE.UNLOADER_WAIT
+    queue.adWasActive         = false
+    queue.adWaitTime          = 0
+    queue.adFinishedNaturally = false
+    if vehicle.ad ~= nil then
+        if vehicle.ad.taskModule ~= nil and vehicle.ad.taskModule.abortCurrentTask ~= nil then
+            pcall(function() vehicle.ad.taskModule:abortCurrentTask() end)
+        end
+        local unloadMode = vehicle.ad.modes ~= nil and vehicle.ad.modes[5] or nil
+        if unloadMode ~= nil and unloadMode.reset ~= nil then
+            pcall(function() unloadMode:reset() end)   -- leaves the harvest manager
+        end
+        -- A stop from code is a natural stop for AutoDrive (no error flag), so the queue's own
+        -- stop handling leaves it alone.
+        if vehicle.ad.stateModule ~= nil and vehicle.ad.stateModule:isActive()
+                and vehicle.stopAutoDrive ~= nil then
+            pcall(function() vehicle:stopAutoDrive() end)
+        end
+    end
+    FieldQueue.vlog(string.format("[FieldQueue][UL] %s holds (%s%s)", vehicle:getFullName() or "vehicle",
+        tostring(heldOn), heldField ~= nil and (" on " .. tostring(heldField)) or ""))
+    self:broadcastQueueState(vehicle)
+end
+
+-- SERVE: AutoDrive's unload mode on the harvester's field destination (that is how its harvest
+-- manager pairs the two), the dump as second destination. AutoDrive does the rest.
+function FieldQueue:ulServe(vehicle, queue)
+    local ul = queue.ul or {}
+    queue.ul = ul
+    local job = queue.jobs[queue.currentJobIndex]
+    if job == nil then return end
+    local targetKey, targetMarker = self:ulHarvesterTarget(ul.harvester)
+    targetKey    = targetKey or ul.target
+    targetMarker = targetMarker or ul.targetMarker
+    if targetMarker == nil or targetMarker == "" then return end
+    -- The job now names the field being served: what a save restores and the menu shows.
+    job.adTargetName, job.fieldKey = targetMarker, targetKey
+    ul.phase, ul.field, ul.lead, ul.pending = "serve", targetKey, nil, nil
     queue.state               = FieldQueue.STATE.UNLOADER_CYCLE
     queue.adWasActive         = false
     queue.adWaitTime          = 0
@@ -1489,56 +2102,485 @@ function FieldQueue:startUnloaderServe(vehicle, queue, job)
         if vehicle.ad.stateModule.setStartHelper ~= nil then
             vehicle.ad.stateModule:setStartHelper(false)
         end
+        -- A clean task list first, as startExitAndDriveLeg does: on a moving vehicle the mode's
+        -- new task would otherwise queue behind the running one (simulator: the crew drove 1.5 km
+        -- up the one-way access to the field the harvester had just left).
+        if vehicle.ad.taskModule ~= nil and vehicle.ad.taskModule.abortAllTasks ~= nil then
+            pcall(function() vehicle.ad.taskModule:abortAllTasks() end)
+        end
         vehicle.ad.stateModule:setMode(5)  -- MODE_UNLOAD (combine unloader)
-        vehicle.ad.stateModule:setFirstMarkerByName(job.adTargetName)   -- the field (pairs w/ harvester)
+        vehicle.ad.stateModule:setFirstMarkerByName(targetMarker)
         if vehicle.ad.stateModule.setSecondMarkerByName ~= nil then
-            vehicle.ad.stateModule:setSecondMarkerByName(job.adSecondName)  -- dump (AD handles dumping)
+            vehicle.ad.stateModule:setSecondMarkerByName(job.adSecondName)
         end
         vehicle.ad.stateModule:getCurrentMode():start()
     end
-    FieldQueue.vlog(string.format("[FieldQueue][UL] %s SERVE -> MODE_UNLOAD on '%s' (dump '%s')",
-        vehicle:getFullName() or "vehicle", tostring(job.adTargetName), tostring(job.adSecondName)))
+    print(string.format("[FieldQueue] %s: unloading %s on '%s' (dump '%s')",
+        vehicle:getFullName() or "vehicle",
+        ul.harvester ~= nil and ul.harvester.getFullName ~= nil and ul.harvester:getFullName() or "the harvester",
+        tostring(targetMarker), tostring(job.adSecondName)))
     self:broadcastQueueState(vehicle)
 end
 
--- WAIT: pre-stage the trailer at its wait point with a plain MODE_DRIVETO leg, OUT of MODE_UNLOAD so
--- AD's CombineUnloaderMode can't drive an idle trailer onto the crop. First release it from the
--- harvest manager (abort + mode reset) so it isn't paired while parked. onUpdate(UNLOADER_WAIT) re-
--- engages SERVE once the harvester is actually cutting job.adTargetName. With no wait point it just
--- stops in place. State stays UNLOADER_WAIT the whole time (driving to the wait point + parked).
-function FieldQueue:startUnloaderWait(vehicle, queue, job, waitMarker)
-    queue.state               = FieldQueue.STATE.UNLOADER_WAIT
-    queue.adWasActive         = false
-    queue.adWaitTime          = 0
-    queue.adFinishedNaturally = false
-    setReverseDriving(vehicle, false)
-    if vehicle.ad ~= nil and vehicle.ad.taskModule ~= nil and vehicle.ad.taskModule.abortCurrentTask ~= nil then
-        vehicle.ad.taskModule:abortCurrentTask()
+-- RELEASE: drive to the harvester's field destination (a drive-to leg, still out of unload mode)
+-- and start serving on arrival. One still on another field leaves it by the field exit first, as
+-- the harvester did.
+function FieldQueue:ulRelease(vehicle, queue)
+    local ul = queue.ul
+    if ul == nil then return false end
+    local targetKey, targetMarker = self:ulHarvesterTarget(ul.harvester)
+    if targetKey == nil or targetMarker == nil or targetMarker == ""
+            or self.adMarkers[targetMarker] == nil then
+        return false
     end
-    local unloadMode = vehicle.ad ~= nil and vehicle.ad.modes ~= nil and vehicle.ad.modes[5] or nil
-    if unloadMode ~= nil and unloadMode.reset ~= nil then
-        unloadMode:reset()   -- unregister from the harvest manager so we don't get paired while parked
+    ul.target, ul.targetMarker = targetKey, targetMarker
+    -- Straight into AutoDrive's unload mode for that field, wherever the unloader is. AD's own
+    -- entrance rules -- queueing before a one-lane entrance, waiting places at the field edge --
+    -- then apply from the first metre. A drive-to leg to the field destination first (as before)
+    -- bypassed them: in the simulator an empty unloader sent that way along field 114's lane stood
+    -- on the harvester's course, and in drive-to mode AD cannot make way.
+    local wasLead = ul.lead
+    self:ulServe(vehicle, queue)
+    print(string.format("[FieldQueue] %s: goes to '%s'%s", vehicle:getFullName() or "vehicle",
+        tostring(targetMarker), wasLead and " (behind the harvester)" or ""))
+    return true
+end
+
+-- PARK: drive to the silo or the return destination (whichever is the shorter way) and hold there,
+-- for one that must not be held where it stands. Leaves the field by its exit first.
+function FieldQueue:ulPark(vehicle, queue, fieldKey, fieldMarker)
+    local ul = queue.ul or {}
+    queue.ul = ul
+    local job = queue.jobs[queue.currentJobIndex]
+    local options = {}
+    for _, m in ipairs({ job ~= nil and job.adSecondName or nil, FieldQueue.returnOf(queue.jobs) }) do
+        if m ~= nil and m ~= "" and self.adMarkers[m] ~= nil then table.insert(options, m) end
     end
-    if vehicle.ad ~= nil and vehicle.ad.stateModule ~= nil and vehicle.ad.stateModule.setStartHelper ~= nil then
-        vehicle.ad.stateModule:setStartHelper(false)
+    if #options == 0 then
+        local f = ulFieldAt(vehicle)
+        self:ulHold(vehicle, queue, f ~= nil and "field" or "start", f, nil)   -- nowhere better
+        return
+    end
+    local best, bestLen = options[1], nil
+    if #options > 1 and options[2] ~= options[1] then
+        for _, m in ipairs(options) do
+            local len = self:ulRouteLength(vehicle, m)
+            if len ~= nil and (bestLen == nil or len < bestLen) then best, bestLen = m, len end
+        end
+    end
+    ul.phase, ul.parkMarker, ul.pending, ul.lead = "park", best, nil, nil
+    if vehicle.ad ~= nil then
+        local unloadMode = vehicle.ad.modes ~= nil and vehicle.ad.modes[5] or nil
+        if unloadMode ~= nil and unloadMode.reset ~= nil then
+            pcall(function() unloadMode:reset() end)   -- leaves the harvest manager
+        end
+        if vehicle.ad.taskModule ~= nil and vehicle.ad.taskModule.abortAllTasks ~= nil then
+            pcall(function() vehicle.ad.taskModule:abortAllTasks() end)
+        end
+    end
+    local onField = ulFieldAt(vehicle)
+    local exitFrom = nil
+    if onField ~= nil then
+        exitFrom = (onField == fieldKey) and fieldMarker or nil
+        if exitFrom == nil then
+            local b = FieldQueueFields:getBestMarkerForField(onField, vehicle)
+            exitFrom = b ~= nil and b.name or nil
+        end
+    end
+    if exitFrom == nil or exitFrom == best
+            or not startExitAndDriveLeg(vehicle, exitFrom, best, FieldQueue.STATE.UNLOADER_WAIT, queue) then
+        startAdLeg(vehicle, best, FieldQueue.STATE.UNLOADER_WAIT, queue)
+    end
+    print(string.format("[FieldQueue] %s: waits at '%s', not on the lane", vehicle:getFullName() or "vehicle",
+        tostring(best)))
+end
+
+-- Hold one unloader where that is safe (simulator findings, 2026-10):
+--   * never in a field entrance -- through it the harvester has to leave: wait until it is out,
+--     at most UL_GATE_MAX_MS ("gatehold");
+--   * never with AD off on a lane -- a field's entrance spur, a gap, a road: drive it to the silo
+--     or its return destination and hold it there (ulPark);
+--   * otherwise where it stands.
+-- True when it was held where it stands on fieldKey (a candidate to lead to the next field).
+function FieldQueue:ulHoldSafely(vehicle, queue, fieldKey, fieldMarker, skipGate)
+    local ul = queue.ul or {}
+    queue.ul = ul
+    local job = queue.jobs[queue.currentJobIndex]
+    if not skipGate then
+        local gates = { fieldMarker, job ~= nil and job.adTargetName or nil }
+        if ulNearAnyMarker(vehicle, gates, FieldQueue.UL_GATE_DIST) then
+            ul.pending, ul.gateTimer, ul.gateMarkers = "gatehold", 0, gates
+            ul.gateField, ul.gateFieldMarker = fieldKey, fieldMarker
+            return false
+        end
+    end
+    if self:ulOnLane(vehicle) then
+        self:ulPark(vehicle, queue, fieldKey, fieldMarker)
+        return false
+    end
+    local f = ulFieldAt(vehicle)
+    self:ulHold(vehicle, queue, f ~= nil and "field" or "start", f, (f ~= nil and f == fieldKey) and fieldMarker or nil)
+    return f ~= nil and f == fieldKey
+end
+
+-- A combine-unloader job starts: find its harvester; go now if the harvester is already working,
+-- otherwise hold where it stands until it may go.
+function FieldQueue:ulStart(vehicle, queue, job)
+    local key = FieldQueue.jobFieldInfo(job)
+    queue.ul = { bindField = key, nextCheck = 0, nextRoute = 0 }
+    queue.ul.harvester = (FieldQueue.ulAlive(queue.crewOf) and queue.crewOf)
+        or self:ulFindHarvesterFor(vehicle, key)
+    local h = queue.ul.harvester
+    local target = h ~= nil and self:ulHarvesterTarget(h) or nil
+    if target ~= nil and self:ulHarvesterWorking(h, target) and self:ulRelease(vehicle, queue) then
+        return
+    end
+    local onField = ulFieldAt(vehicle)
+    self:ulHold(vehicle, queue, onField ~= nil and "field" or "start", onField, nil)
+    if h == nil then
+        print(string.format("[FieldQueue] %s: no harvester has field %s in its queue yet - waiting",
+            vehicle:getFullName() or "vehicle", tostring(key)))
+    end
+end
+
+-- The harvester finished a field. On its last one every unloader finishes too (final dump, then
+-- its return destination). Otherwise each is held according to where it is, and when the
+-- harvester drives straight on, the emptiest one on the finished field becomes the lead.
+function FieldQueue:ulOnHarvesterFieldDone(harvester, doneJob, isLast, straightOn)
+    local doneKey = FieldQueue.jobFieldInfo(doneJob)
+    local hq = self.queues[harvester]
+    if hq ~= nil then
+        hq.ulCameFrom       = (not isLast and straightOn) and doneKey or nil
+        hq.ulCameFromMarker = doneJob.adTargetName
+    end
+    if isLast then
+        for v, q in pairs(self.queues) do
+            if q ~= nil and q.isRunning and q.ul ~= nil and q.ul.harvester == harvester
+                    and (q.state == FieldQueue.STATE.UNLOADER_CYCLE or q.state == FieldQueue.STATE.UNLOADER_WAIT) then
+                self:finishUnloaderJob(v)
+            end
+        end
+        return
+    end
+    local onDoneField = self:ulHoldAll(harvester, doneKey, doneJob.adTargetName)
+    if straightOn then
+        local lead = FieldQueue.ulPickLead(onDoneField)
+        if lead ~= nil then self.queues[lead].ul.lead = true end
+    end
+end
+
+function FieldQueue:ulMayGo(vehicle, queue, heldOn)
+    local ul = queue.ul
+    local h = ul.harvester
+    local targetKey, targetMarker, hq = self:ulHarvesterTarget(h)
+    if targetKey == nil then return false end
+    local t = { heldOn = heldOn, lead = ul.lead == true }
+    t.working = self:ulHarvesterWorking(h, targetKey)
+    t.heading = t.working or hq.state == FieldQueue.STATE.AD_DRIVING
+    t.fromHere = hq.ulCameFrom ~= nil and hq.ulCameFrom == ul.heldField
+    if heldOn == "field" and t.lead and t.fromHere and not t.working then
+        local far = true
+        local mx, mz = FieldQueueFields:getMarkerPosition(hq.ulCameFromMarker or ul.heldMarker, h)
+        local hx, hz = ulPosition(h)
+        if mx ~= nil and hx ~= nil then
+            far = math.sqrt((hx - mx) ^ 2 + (hz - mz) ^ 2) >= FieldQueue.UL_LEFT_FIELD_DIST
+        end
+        t.leftField = far and ulFieldAt(h) ~= ul.heldField
+    end
+    if heldOn ~= "field" and not t.working and t.heading then
+        ul.nextRoute = (ul.nextRoute or 0) - FieldQueue.UL_POLL_MS
+        if ul.nextRoute <= 0 then
+            ul.nextRoute = FieldQueue.UL_ROUTE_POLL_MS
+            ul.uLen = self:ulRouteLength(vehicle, targetMarker)
+            ul.hLen = self:ulRouteLength(h, targetMarker)
+        end
+        t.uLen, t.hLen = ul.uLen, ul.hLen
+    end
+    return FieldQueue.ulReleaseDecision(t)
+end
+
+-- Per-frame upkeep of a running unloader (FieldQueueSpec:onUpdate), decisions once a second.
+function FieldQueue:ulUpdate(vehicle, queue, dt)
+    local ul = queue.ul
+    if ul == nil then
+        -- Adopted after a reload: rebuild what is needed from the job.
+        local job = queue.jobs[queue.currentJobIndex]
+        ul = { bindField = job ~= nil and FieldQueue.jobFieldInfo(job) or nil,
+               phase = queue.state == FieldQueue.STATE.UNLOADER_CYCLE and "serve" or "hold",
+               heldOn = "start", nextCheck = 0, nextRoute = 0 }
+        queue.ul = ul
     end
 
-    local hasWait = waitMarker ~= nil and waitMarker ~= "" and self.adMarkers[waitMarker] ~= nil
-    if hasWait then
-        FieldQueue.vlog(string.format("[FieldQueue][UL] %s WAIT -> drive to wait point '%s' (will serve '%s')",
-            vehicle:getFullName() or "vehicle", tostring(waitMarker), tostring(job.adTargetName)))
-        -- Leave the field via AD's exit pathfinder when still on it; plain drive leg otherwise.
-        if not startExitAndDriveLeg(vehicle, job.adTargetName, waitMarker, FieldQueue.STATE.UNLOADER_WAIT, queue) then
-            startAdLeg(vehicle, waitMarker, FieldQueue.STATE.UNLOADER_WAIT, queue)
+    -- AutoDrive must actually start whatever we hand it: serving, or the drive to a parking place.
+    if queue.state == FieldQueue.STATE.UNLOADER_CYCLE or ul.phase == "park" then
+        local sm = vehicle.ad ~= nil and vehicle.ad.stateModule or nil
+        if sm ~= nil then
+            if sm:isActive() then
+                if not queue.adWasActive then
+                    queue.adWasActive = true
+                    queue.adWaitTime  = 0
+                end
+            elseif not queue.adWasActive then
+                queue.adWaitTime = (queue.adWaitTime or 0) + dt
+                if queue.adWaitTime > 30000 then
+                    self:handleError(vehicle, g_i18n:getText("fq_errUnloaderNoStart"))
+                    return
+                end
+            end
         end
-    else
-        -- No wait point anywhere -> drive straight to the field marker with a plain MODE_DRIVETO leg
-        -- (still NOT unload mode, so we park at the field entry without chasing). onUpdate(UNLOADER_WAIT)
-        -- engages SERVE once the harvester is cutting. Better than parking where Start was pressed.
-        FieldQueue.vlog(string.format("[FieldQueue][UL] %s WAIT -> no wait point, drive to field '%s'",
-            vehicle:getFullName() or "vehicle", tostring(job.adTargetName)))
-        startAdLeg(vehicle, job.adTargetName, FieldQueue.STATE.UNLOADER_WAIT, queue)
     end
+
+    ul.nextCheck = (ul.nextCheck or 0) - dt
+    if ul.nextCheck > 0 then return end
+    ul.nextCheck = FieldQueue.UL_POLL_MS
+
+    if not FieldQueue.ulAlive(ul.harvester) then
+        ul.harvester = (FieldQueue.ulAlive(queue.crewOf) and queue.crewOf)
+            or self:ulFindHarvesterFor(vehicle, ul.bindField)
+    end
+    local hq = ul.harvester ~= nil and self.queues[ul.harvester] or nil
+    if hq ~= nil and hq.isRunning then ul.sawRunning = true end
+    -- The harvester finished while this one was not told (started afterwards, or reloaded).
+    if hq ~= nil and ul.sawRunning and hq.state == FieldQueue.STATE.FINISHED then
+        self:finishUnloaderJob(vehicle)
+        return
+    end
+
+    if queue.state == FieldQueue.STATE.UNLOADER_CYCLE then
+        local st = ulAdState(vehicle)
+        if ul.pending == "dump" then
+            if st == "DRIVE_TO_START" then
+                -- Unloaded; AutoDrive would now drive back to the old field. Wait here instead.
+                self:ulHold(vehicle, queue, "dump", nil, nil)
+            end
+        elseif ul.pending == "return" then
+            if st == "WAIT_TO_BE_CALLED" then
+                -- Arrived at a place to wait for a call: hold here, if here is safe.
+                self:ulHoldSafely(vehicle, queue, ulFieldAt(vehicle), nil, false)
+            elseif self:ulMayGo(vehicle, queue, "return") then
+                self:ulRelease(vehicle, queue)
+            end
+        elseif ul.pending == "gatehold" then
+            ul.gateTimer = (ul.gateTimer or 0) + FieldQueue.UL_POLL_MS
+            if st == "DRIVE_TO_UNLOAD" or st == "EXIT_FIELD" or st == "WAIT_FOR_RING" then
+                ul.pending = "dump"       -- became full meanwhile: dump first, as anywhere else
+            elseif st == "DRIVE_TO_START" then
+                ul.pending = "return"
+            elseif ul.gateTimer >= FieldQueue.UL_GATE_MAX_MS
+                    or not ulNearAnyMarker(vehicle, ul.gateMarkers, FieldQueue.UL_GATE_DIST) then
+                self:ulHoldSafely(vehicle, queue, ul.gateField, ul.gateFieldMarker, true)
+            end
+        end
+        return
+    end
+
+    if ul.phase == "park" then
+        local sm = vehicle.ad ~= nil and vehicle.ad.stateModule or nil
+        if queue.adWasActive and sm ~= nil and not sm:isActive() then
+            self:ulHold(vehicle, queue, "dump", nil, ul.parkMarker)   -- arrived: off the lanes
+        elseif self:ulMayGo(vehicle, queue, "return") then
+            self:ulRelease(vehicle, queue)                           -- no need to get there first
+        end
+        return
+    end
+
+    if ul.harvester ~= nil and self:ulMayGo(vehicle, queue, ul.heldOn) then
+        self:ulRelease(vehicle, queue)
+    end
+end
+
+-- ========================================================================================
+-- Harvester crews: the unloaders a harvester takes along
+-- ========================================================================================
+--
+-- Set up on the harvester in the map menu ("Unloaders"), one dump for the whole round. Every change
+-- goes straight to the server and is kept with the harvester (its savegame), so a crew is
+-- remembered without starting anything. When the harvester's queue starts or continues, each
+-- member gets a one-job combine-unloader queue bound to it and goes out by the rules of the
+-- combine-unloader block. One added mid-harvest joins at once; one removed finishes (final dump,
+-- then home). When the harvester is stopped, its unloaders pause where that is safe.
+
+-- A vehicle's savegame identity, stable across reloads.
+function FieldQueue.vehicleUniqueId(vehicle)
+    if vehicle == nil then return nil end
+    if vehicle.getUniqueId ~= nil then
+        local ok, id = pcall(function() return vehicle:getUniqueId() end)
+        if ok and id ~= nil then return id end
+    end
+    return vehicle.uniqueId
+end
+
+function FieldQueue.vehicleByUniqueId(id)
+    local vs = g_currentMission ~= nil and g_currentMission.vehicleSystem or nil
+    if vs == nil or id == nil or vs.getVehicleByUniqueId == nil then return nil end
+    local ok, v = pcall(function() return vs:getVehicleByUniqueId(id) end)
+    if ok then return v end
+    return nil
+end
+
+-- The crew's vehicles. Live objects as they are; savegame ids (server, after a reload) and network
+-- ids (clients) resolved on use, since an unloader can load, or reach a client, after its harvester.
+function FieldQueue:crewVehicles(queue)
+    local crew = queue ~= nil and queue.crew or nil
+    if crew == nil then return {} end
+    if crew.vehicles == nil then
+        local ids = crew.uniqueIds or crew.objectIds or {}
+        local out = {}
+        for _, id in ipairs(ids) do
+            local v
+            if crew.uniqueIds ~= nil then
+                v = FieldQueue.vehicleByUniqueId(id)
+            elseif NetworkUtil ~= nil then
+                v = NetworkUtil.getObject(id)
+            end
+            if v ~= nil then table.insert(out, v) end
+        end
+        if #out < #ids then return out end   -- not all there yet: look again next time
+        crew.vehicles = out
+    end
+    local alive = {}
+    for _, v in ipairs(crew.vehicles) do
+        if FieldQueue.ulAlive(v) then table.insert(alive, v) end
+    end
+    crew.vehicles = alive
+    return alive
+end
+
+-- The harvester whose crew includes this vehicle; for a stand-alone unloader job (an older
+-- queue), the one that has the job's field in its queue.
+function FieldQueue:ulFindHarvesterFor(vehicle, fieldKey)
+    for h, q in pairs(self.queues) do
+        if FieldQueue.ulAlive(h) and FieldQueue.isHarvester(h) and q ~= nil and q.crew ~= nil then
+            for _, v in ipairs(self:crewVehicles(q)) do
+                if v == vehicle then return h end
+            end
+        end
+    end
+    return self:ulFindHarvester(fieldKey)
+end
+
+-- Set a harvester's crew. On the server: keep it, send new members out if the harvester runs,
+-- finish removed ones, pass a new dump to those out there. On a client: show it at once and ask
+-- the server.
+function FieldQueue:setCrew(harvester, dumpName, vehicles)
+    if harvester == nil or not FieldQueue.CREW_ENABLED then return end
+    if dumpName == "" then dumpName = nil end
+    local list = {}
+    for _, v in ipairs(vehicles or {}) do
+        if FieldQueue.ulAlive(v) and v ~= harvester then table.insert(list, v) end
+    end
+    local queue = self:getOrCreateQueue(harvester)
+    local before = self:crewVehicles(queue)
+    queue.crew = { dumpName = dumpName, vehicles = list }
+    if not g_currentMission:getIsServer() then
+        if g_client ~= nil and FQSetCrewEvent ~= nil then
+            g_client:getServerConnection():sendEvent(FQSetCrewEvent.new(harvester, dumpName, list))
+        end
+        return
+    end
+
+    local keep = {}
+    for _, v in ipairs(list) do keep[v] = true end
+    for _, v in ipairs(before) do
+        local q = self.queues[v]
+        if not keep[v] and q ~= nil and q.isRunning and q.ul ~= nil and q.ul.harvester == harvester then
+            print(string.format("[FieldQueue] %s: no longer an unloader of %s - finishing",
+                v:getFullName() or "vehicle", harvester:getFullName() or "harvester"))
+            self:finishUnloaderJob(v)
+        end
+    end
+    -- Those already out take a new dump with them.
+    for _, v in ipairs(list) do
+        local q = self.queues[v]
+        if q ~= nil and q.isRunning and q.ul ~= nil and q.ul.harvester == harvester and dumpName ~= nil then
+            local job = q.jobs[q.currentJobIndex]
+            if job ~= nil then job.adSecondName = dumpName end
+            if q.state == FieldQueue.STATE.UNLOADER_CYCLE and v.ad ~= nil and v.ad.stateModule ~= nil
+                    and v.ad.stateModule.setSecondMarkerByName ~= nil then
+                v.ad.stateModule:setSecondMarkerByName(dumpName)
+            end
+        end
+    end
+    if queue.isRunning then self:crewStart(harvester) end
+    self:broadcastQueueState(harvester)
+end
+
+-- The harvester runs: each crew member not yet out gets a one-job unloader queue bound to it. One
+-- busy with a queue of its own is left alone and named in the log.
+function FieldQueue:crewStart(harvester)
+    if not FieldQueue.CREW_ENABLED then return end
+    local hq = self.queues[harvester]
+    if hq == nil or hq.crew == nil or not hq.isRunning or hq.jobs == nil then return end
+    local vehicles = self:crewVehicles(hq)
+    if #vehicles == 0 then return end
+    local name = harvester:getFullName() or "harvester"
+    local dump = hq.crew.dumpName
+    if dump == nil or self.adMarkers[dump] == nil then
+        print(string.format("[FieldQueue] %s: its unloaders have no valid dump ('%s') - not sent out",
+            name, tostring(dump)))
+        return
+    end
+    local job = hq.jobs[hq.currentJobIndex or 1]
+    if job == nil then return end
+    local harvesterReturn = FieldQueue.returnOf(hq.jobs)
+    for _, v in ipairs(vehicles) do
+        local q = self:getOrCreateQueue(v)
+        if q.isRunning and q.ul ~= nil and q.ul.harvester == harvester then
+            -- already serving it
+        elseif q.isRunning then
+            print(string.format("[FieldQueue] %s: %s is busy with its own queue - not sent out as unloader",
+                name, v:getFullName() or "vehicle"))
+        else
+            q.jobs = { self:buildJob(v, {
+                adMode       = 5,
+                adTargetName = job.adTargetName,
+                adSecondName = dump,
+                -- Where the crew ends up: the harvester's return destination, else the silo --
+                -- never "wherever it happened to stand".
+                adReturnName = harvesterReturn or dump,
+                fieldKey     = FieldQueue.jobFieldInfo(job),
+            }) }
+            q.currentJobIndex = 1
+            q.resumable       = false
+            q.state           = FieldQueue.STATE.IDLE
+            q.lastError       = nil
+            q.crewOf          = harvester
+            print(string.format("[FieldQueue] %s: %s goes along as unloader", name, v:getFullName() or "vehicle"))
+            self:startQueue(v)
+        end
+    end
+end
+
+-- Hold every unloader serving this harvester, each where that is safe (see the combine-unloader
+-- block). Returns the ones now standing on `fieldKey`, with their fill.
+function FieldQueue:ulHoldAll(harvester, fieldKey, fieldMarker)
+    local onField = {}
+    for v, q in pairs(self.queues) do
+        if q ~= nil and q.isRunning and q.ul ~= nil and q.ul.harvester == harvester
+                and q.state == FieldQueue.STATE.UNLOADER_CYCLE then
+            local st = ulAdState(v)
+            if st == "DRIVE_TO_UNLOAD" or st == "EXIT_FIELD" or st == "WAIT_FOR_RING" then
+                q.ul.pending = "dump"     -- full: let it dump, hold it at the dump afterwards
+            elseif st == "DRIVE_TO_START" or (st ~= "WAIT_TO_BE_CALLED" and ulFieldAt(v) == nil) then
+                -- On its way (back from the dump, or out on the road): keep it driving -- crossing a
+                -- field boundary is no reason to stop -- and send it on as soon as it may go.
+                q.ul.pending = "return"
+            elseif self:ulHoldSafely(v, q, fieldKey, fieldMarker, false) then
+                table.insert(onField, { vehicle = v, fill = getVehicleFillRatio(v) })
+            end
+        end
+    end
+    return onField
+end
+
+-- The harvester was stopped (or stopped with an error): its unloaders pause where that is safe and
+-- carry on by the usual rules once it continues.
+function FieldQueue:ulPauseCrew(harvester)
+    if not FieldQueue.CREW_ENABLED then return end
+    local hq = self.queues[harvester]
+    local job = hq ~= nil and hq.jobs ~= nil and hq.jobs[hq.currentJobIndex or 1] or nil
+    self:ulHoldAll(harvester, job ~= nil and FieldQueue.jobFieldInfo(job) or nil,
+        job ~= nil and job.adTargetName or nil)
 end
 
 -- ========================================================================================
@@ -1673,16 +2715,16 @@ function FieldQueue:endSuppliersForWorker(worker, connection)
     end
     for _, sup in ipairs(suppliers) do
         local q   = self.queues[sup]
-        local job = (q ~= nil and q.jobs ~= nil) and q.jobs[q.currentJobIndex] or nil
+        -- END is the end of the whole supply run: the queue's return destination applies.
+        local ret = q ~= nil and FieldQueue.returnOf(q.jobs) or nil
         if q ~= nil then
             if sup.ad ~= nil and sup.ad.taskModule ~= nil and sup.ad.taskModule.abortCurrentTask ~= nil then
                 sup.ad.taskModule:abortCurrentTask()
             end
-            if job ~= nil and job.adReturnName ~= nil and job.adReturnName ~= ""
-                    and self.adMarkers[job.adReturnName] ~= nil then
+            if ret ~= nil and self.adMarkers[ret] ~= nil then
                 FieldQueue.vlog(string.format("[FieldQueue][SUP] %s END -> return to '%s'",
-                    sup:getFullName() or "vehicle", tostring(job.adReturnName)))
-                startAdLeg(sup, job.adReturnName, FieldQueue.STATE.SUPPLY_RETURNING, q)
+                    sup:getFullName() or "vehicle", tostring(ret)))
+                startAdLeg(sup, ret, FieldQueue.STATE.SUPPLY_RETURNING, q)
             else
                 FieldQueue.vlog(string.format("[FieldQueue][SUP] %s END -> stop (no return marker)",
                     sup:getFullName() or "vehicle"))
@@ -1708,23 +2750,231 @@ function FieldQueue:finishUnloaderJob(vehicle)
     if queue == nil then return end
     local job = queue.jobs[queue.currentJobIndex]
     if job == nil then return end
+    queue.ul = nil
     local hasDump = job.adSecondName ~= nil and job.adSecondName ~= ""
                     and self.adMarkers[job.adSecondName] ~= nil
     FieldQueue.vlog(string.format("[FieldQueue] Unloader %s: harvest done, fill=%.0f%%",
         vehicle:getFullName() or "vehicle", getVehicleFillRatio(vehicle) * 100))
-    -- Abort the active MODE_UNLOAD chase task before switching modes (same crash-safety as
-    -- retarget): the final-dump (mode 3) / return (mode 1) leg starts cleanly afterwards.
-    if vehicle.ad ~= nil and vehicle.ad.taskModule ~= nil
-            and vehicle.ad.taskModule.abortCurrentTask ~= nil then
-        vehicle.ad.taskModule:abortCurrentTask()
+    -- Out of the unload mode with a clean task list, so the final dump (mode 3) or the return leg
+    -- (mode 1) does not queue behind what AD was doing.
+    if vehicle.ad ~= nil then
+        local unloadMode = vehicle.ad.modes ~= nil and vehicle.ad.modes[5] or nil
+        if unloadMode ~= nil and unloadMode.reset ~= nil then
+            pcall(function() unloadMode:reset() end)
+        end
+        if vehicle.ad.taskModule ~= nil and vehicle.ad.taskModule.abortAllTasks ~= nil then
+            pcall(function() vehicle.ad.taskModule:abortAllTasks() end)
+        end
     end
     if hasDump and getVehicleFillRatio(vehicle) > FieldQueue.FINAL_UNLOAD_MIN_FILL then
         -- Reuse the forage final-unload path (mode 3 dump → return/next via FIELD_CYCLE poll),
         -- preceded by a field-exit when still on the field.
         startDumpRun(vehicle, queue, job)
-    else
-        advanceAfterFieldCycle(vehicle, queue, job)
+        return
     end
+    -- Empty: straight to the return destination, leaving a field by its exit.
+    local ret = self:returnAfterJob(queue)
+    local onField = ulFieldAt(vehicle)
+    if ret ~= nil and onField ~= nil then
+        local exitFrom = job.adTargetName
+        if exitFrom == nil or exitFrom == "" then
+            local b = FieldQueueFields:getBestMarkerForField(onField, vehicle)
+            exitFrom = b ~= nil and b.name or nil
+        end
+        if exitFrom ~= nil and startExitAndDriveLeg(vehicle, exitFrom, ret, FieldQueue.STATE.AD_RETURNING, queue) then
+            return
+        end
+    end
+    advanceAfterFieldCycle(vehicle, queue, job)
+end
+
+-- AutoDrive saves whether it was driving (ADStateModule #active) and, on load, simply carries on.
+-- A queue restored from the same save sits at "resumable" and is not watching, so the tractor
+-- drives itself to the field and then stands there: nothing hands it to Courseplay. So, for a
+-- short while after loading, a resumable queue whose saved phase is an AutoDrive leg watches
+-- for AutoDrive driving THAT leg -- same mode, same destination -- and takes it back over, exactly
+-- as if it had dispatched the leg itself. Anything else AutoDrive might be doing is left alone,
+-- and so is a Courseplay phase: Courseplay does not resume by itself, and Continue is the way
+-- back into one. Called from FieldQueueSpec:onUpdate while the queue is not running.
+FieldQueue.ADOPT_WINDOW_MS = 90000
+
+function FieldQueue:adoptResumedAdLeg(vehicle, queue, dt)
+    if not queue.resumable or queue.adoptDone then return end
+    -- An unloader that was serving: AutoDrive resumes its unload mode by itself as well.
+    local isUnloader = queue.state == FieldQueue.STATE.UNLOADER_CYCLE
+    if queue.state ~= FieldQueue.STATE.AD_DRIVING and queue.state ~= FieldQueue.STATE.AD_RETURNING
+            and not isUnloader then
+        queue.adoptDone = true
+        return
+    end
+    -- Only right after loading. Later, AutoDrive being active means the player started it.
+    queue.adoptTimer = (queue.adoptTimer or 0) + (dt or 0)
+    if queue.adoptTimer > FieldQueue.ADOPT_WINDOW_MS then
+        queue.adoptDone = true
+        return
+    end
+    local sm = vehicle.ad ~= nil and vehicle.ad.stateModule or nil
+    if sm == nil or sm.isActive == nil or not sm:isActive() then return end   -- keep watching
+
+    local job = queue.jobs[queue.currentJobIndex]
+    local wanted = nil
+    if job ~= nil then
+        wanted = (isUnloader or queue.state == FieldQueue.STATE.AD_DRIVING) and job.adTargetName
+            or FieldQueue.returnOf(queue.jobs)
+    end
+    local okMode, mode = pcall(function() return sm:getMode() end)
+    local okMarker, marker = pcall(function() return sm:getFirstMarker() end)
+    local heading = (okMarker and marker ~= nil) and marker.name or nil
+    local name = vehicle:getFullName() or "vehicle"
+
+    queue.adoptDone = true   -- AutoDrive is active: it is either our leg or it is not
+    if not okMode or mode ~= (isUnloader and 5 or 1) or wanted == nil or wanted == "" or heading ~= wanted then
+        print(string.format("[FieldQueue] %s: AutoDrive resumed on its own (to '%s'), which is not " ..
+            "the queue's leg (to '%s'); the queue stays paused - use Continue",
+            name, tostring(heading), tostring(wanted)))
+        return
+    end
+
+    queue.resumable           = false
+    queue.isRunning           = true
+    queue.adWasActive         = true     -- it is already driving; arrival is the next event
+    if isUnloader then queue.ul = nil end   -- rebuilt by ulUpdate, which finds its harvester again
+    queue.adWaitTime          = 0
+    queue.adFinishedNaturally = false
+    print(string.format("[FieldQueue] %s: AutoDrive resumed the queue's leg to '%s' after loading; " ..
+        "queue continues (job %d/%d)", name, wanted, queue.currentJobIndex, #queue.jobs))
+    self:broadcastQueueState(vehicle)
+end
+
+-- Two runner jobs mean the same thing. "" and nil are both "unset": the runner stores unset
+-- names as "" while everything above it uses nil. The return destination is not compared: it
+-- belongs to the whole queue (FieldQueue.returnOf), not to a job.
+function FieldQueue.jobsEqual(a, b)
+    if a == nil or b == nil then return false end
+    local function same(x, y)
+        if x == nil or x == "" then return y == nil or y == "" end
+        return x == y
+    end
+    return same(a.adTargetName, b.adTargetName) and same(a.cpCourseName, b.cpCourseName)
+        and (a.adMode or 1) == (b.adMode or 1)
+        and same(a.adSecondName, b.adSecondName) and same(a.fillTypeName, b.fillTypeName)
+        and same(a.adWaitName, b.adWaitName)
+        and same(a.seedFruit, b.seedFruit)
+end
+
+-- How many leading jobs two lists agree on. What "continue with changes" keys off: progress is
+-- kept only while the current job is inside this prefix.
+function FieldQueue.unchangedPrefix(oldJobs, newJobs)
+    local n = 0
+    while oldJobs[n + 1] ~= nil and newJobs[n + 1] ~= nil
+            and FieldQueue.jobsEqual(oldJobs[n + 1], newJobs[n + 1]) do
+        n = n + 1
+    end
+    return n
+end
+
+-- The same question asked of the map page's DRAFT against a vehicle's live jobs, before any job
+-- is built. A draft entry with no destination or no width chosen ("whatever the vehicle would
+-- use") matches whatever the live job has; the generate sentinel never matches, because it is a
+-- request for a different course.
+function FieldQueue.draftUnchangedPrefix(draft, jobs)
+    local live = FieldQueue.draftFromJobs(jobs)
+    local n = 0
+    while draft[n + 1] ~= nil and live[n + 1] ~= nil do
+        local d, l = draft[n + 1], live[n + 1]
+        local function same(x, y)
+            if x == nil or x == "" then return y == nil or y == "" end
+            return x == y
+        end
+        local ok = d.fieldKey == l.fieldKey and (d.adMode or 1) == (l.adMode or 1)
+            and same(d.adSecondName, l.adSecondName) and same(d.fillTypeName, l.fillTypeName)
+            and same(d.adWaitName, l.adWaitName)
+            and same(d.seedFruit, l.seedFruit)
+            and (d.adTargetName == nil or d.adTargetName == l.adTargetName)
+        if ok and d.courseWidth ~= nil then
+            ok = type(d.courseWidth) == "number" and l.courseWidth ~= nil
+                and math.abs(d.courseWidth - l.courseWidth) < 0.05
+        end
+        if not ok then break end
+        n = n + 1
+    end
+    return n
+end
+
+function FieldQueue.draftDiffers(draft, jobs)
+    local live = FieldQueue.draftFromJobs(jobs)
+    if #draft ~= #live then return true end
+    if FieldQueue.returnOf(draft) ~= FieldQueue.returnOf(live) then return true end
+    return FieldQueue.draftUnchangedPrefix(draft, jobs) < #draft
+end
+
+-- One line for a queue -- the map page's status line and the fleet page's rows: what it is
+-- doing, in words, with the field's name and Courseplay's progress where this machine can see it
+-- (the drive strategy exists on the server only). Returns a kind -- running / paused / error /
+-- finished / ready / idle -- and the text.
+local function txt(key, fallback)
+    return (g_i18n ~= nil and g_i18n:hasText(key)) and g_i18n:getText(key) or fallback
+end
+
+function FieldQueue:describeQueue(vehicle, q)
+    if q == nil or q.jobs == nil or #q.jobs == 0 then
+        return "idle", txt("fq_statusIdle", "no queue")
+    end
+    local ix = q.currentJobIndex or 1
+    local job = q.jobs[ix] or q.jobs[1]
+    local fieldKey = FieldQueue.jobFieldInfo(job)
+    local f = fieldKey ~= nil and FieldQueueFields:getField(fieldKey, vehicle) or nil
+    local fieldName = f ~= nil and string.format(txt("fq_statusField", "field %s"), tostring(f.name))
+        or tostring(job.adTargetName)
+    local pos = string.format(txt("fq_statusJob", "job %d/%d"), ix, #q.jobs)
+    local S = FieldQueue.STATE
+
+    if q.isRunning then
+        local what
+        if q.state == S.CP_WORKING then
+            what = string.format(txt("fq_statusWorking", "working %s"), fieldName)
+            if vehicle ~= nil and vehicle.getCpFieldWorkProgress ~= nil then
+                local ok, progress = pcall(function() return vehicle:getCpFieldWorkProgress() end)
+                if ok and type(progress) == "number" then
+                    what = what .. string.format("  %d %%", math.floor(progress * 100 + 0.5))
+                end
+            end
+        elseif q.state == S.AD_DRIVING then
+            what = string.format(txt("fq_statusDriving", "driving to %s"), fieldName)
+        elseif q.state == S.AD_RETURNING or q.state == S.SUPPLY_RETURNING then
+            what = txt("fq_statusReturning", "returning")
+        elseif q.state == S.UNLOADER_WAIT then
+            -- q.ul only exists on the server; a client shows the field.
+            local ul = q.ul
+            if ul ~= nil and ul.phase == "park" then
+                what = string.format(txt("fq_statusDriving", "driving to %s"), tostring(ul.parkMarker))
+            elseif ul ~= nil and ul.harvester ~= nil and ul.harvester.getName ~= nil then
+                what = string.format(txt("fq_statusUlWaiting", "waiting for %s"), ul.harvester:getName())
+            elseif ul ~= nil then
+                what = string.format(txt("fq_statusUlNoHarvester", "waiting for a harvester on %s"), fieldName)
+            else
+                what = string.format(txt("fq_statusWaiting", "waiting at %s"), fieldName)
+            end
+        elseif q.state == S.UNLOADER_CYCLE then
+            what = string.format(txt("fq_statusUnloading", "unloading at %s"), fieldName)
+        elseif q.state == S.FIELD_CYCLE or q.state == S.FERTILIZE_CYCLE or q.state == S.SUPPLY_CYCLE then
+            what = string.format(txt("fq_statusCycling", "on %s (cycle)"), fieldName)
+        else
+            what = tostring(q.state)
+        end
+        return "running", what .. "  ·  " .. pos
+    end
+    if q.state == S.ERROR then
+        return "error", string.format(txt("fq_statusError", "error: %s"),
+            q.lastError or txt("fq_statusErrorNoText", "stopped with an error")) .. "  ·  " .. pos
+    end
+    if q.state == S.FINISHED then
+        return "finished", txt("fq_statusFinished", "all jobs done")
+    end
+    if q.resumable then
+        return "paused", string.format(txt("fq_statusPaused", "paused before %s"), fieldName) .. "  ·  " .. pos
+    end
+    return "ready", string.format(txt("fq_statusReady", "%d job(s), not started"), #q.jobs)
 end
 
 -- Continue a restored queue (smart Start) from its saved phase, without redoing finished work.
@@ -1753,9 +3003,11 @@ function FieldQueue:resumeJob(vehicle)
         self:broadcastQueueState(vehicle)
     elseif queue.state == FieldQueue.STATE.AD_RETURNING then
         -- The field was already finished; do the return leg (or advance) — never re-dispatch
-        -- the job, which would re-work a completed field.
-        if job.adReturnName ~= nil and job.adReturnName ~= "" and self.adMarkers[job.adReturnName] ~= nil then
-            startAdLeg(vehicle, job.adReturnName, FieldQueue.STATE.AD_RETURNING, queue)
+        -- the job, which would re-work a completed field. Saved by an older version mid-queue, the
+        -- return no longer applies there: straight on to the next field.
+        local ret = self:returnAfterJob(queue)
+        if ret ~= nil then
+            startAdLeg(vehicle, ret, FieldQueue.STATE.AD_RETURNING, queue)
         else
             queue.currentJobIndex = queue.currentJobIndex + 1
             queue.state = FieldQueue.STATE.IDLE
@@ -1775,19 +3027,12 @@ function FieldQueue:onCpJobFinished(vehicle)
     if not queue.isRunning then return end
     local job = queue.jobs[queue.currentJobIndex]
 
-    -- Forage-harvest crew: when the harvester finishes its LAST field, wrap up the unloaders
-    -- (final dump + return). Relocation to the *next* field is NOT done here — it would send the
-    -- crew racing to the next field before the harvester arrives and block its start waypoint.
-    -- Instead the crew is moved once the harvester actually reaches the next field (onAdFinished).
-    if job ~= nil and job.adTargetName ~= nil and job.adTargetName ~= "" then
-        if queue.jobs[queue.currentJobIndex + 1] == nil then
-            self:notifyUnloaders(job.adTargetName, nil)       -- last field: final dump + return
-        else
-            -- more fields: hold crew (or dump-then-relocate if mostly full) until harvester arrives
-            local nextJob = queue.jobs[queue.currentJobIndex + 1]
-            self:holdUnloaders(job.adTargetName, nextJob ~= nil and nextJob.adTargetName or nil,
-                nextJob ~= nil and nextJob.adWaitName or nil)
-        end
+    -- A harvester's unloaders: held, led off the field or finished (see the combine-unloader
+    -- block). "Straight on" mirrors the branch at the end: no return leg before the next field.
+    if FieldQueue.CREW_ENABLED and job ~= nil and FieldQueue.isHarvester(vehicle) then
+        local isLast = queue.jobs[queue.currentJobIndex + 1] == nil
+        local straightOn = self:returnAfterJob(queue) == nil
+        self:ulOnHarvesterFieldDone(vehicle, job, isLast, straightOn)
     end
 
     if queue.state == FieldQueue.STATE.FIELD_CYCLE then
@@ -1819,16 +3064,18 @@ function FieldQueue:onCpJobFinished(vehicle)
         end
     end
 
-    -- CP_WORKING / FERTILIZE_CYCLE completion: return leg or next job
-    if job ~= nil and job.adReturnName ~= nil and job.adReturnName ~= "" and self.adMarkers[job.adReturnName] ~= nil then
-        FieldQueue.vlog(string.format("[FieldQueue] CP done, starting return to '%s'...", job.adReturnName))
+    -- CP_WORKING / FERTILIZE_CYCLE completion: after the last field the return leg, else the next job
+    local ret = job ~= nil and self:returnAfterJob(queue) or nil
+    if ret ~= nil then
+        print(string.format("[FieldQueue] %s: field finished (job %d/%d) - returning to '%s'",
+            vehicle:getFullName() or "vehicle", queue.currentJobIndex, #queue.jobs, ret))
         -- Leave the field via AD's field-exit pathfinder (honors exitField); plain leg as fallback.
-        if not startExitAndDriveLeg(vehicle, job.adTargetName, job.adReturnName, FieldQueue.STATE.AD_RETURNING, queue) then
-            startAdLeg(vehicle, job.adReturnName, FieldQueue.STATE.AD_RETURNING, queue)
+        if not startExitAndDriveLeg(vehicle, job.adTargetName, ret, FieldQueue.STATE.AD_RETURNING, queue) then
+            startAdLeg(vehicle, ret, FieldQueue.STATE.AD_RETURNING, queue)
         end
     else
-        FieldQueue.vlog(string.format("[FieldQueue] CP done, starting next job (%d -> %d of %d)...",
-            queue.currentJobIndex, queue.currentJobIndex + 1, #queue.jobs))
+        print(string.format("[FieldQueue] %s: field finished (job %d/%d) - on to the next",
+            vehicle:getFullName() or "vehicle", queue.currentJobIndex, #queue.jobs))
         queue.currentJobIndex = queue.currentJobIndex + 1
         queue.state = FieldQueue.STATE.IDLE
         self:processNextJob(vehicle)
@@ -1839,21 +3086,24 @@ end
 -- Broadcast helpers
 --------------------------------------------------------
 
+-- Refresh the standalone menu if it is open on this machine and showing `vehicle`. The map page
+-- otherwise rebuilds only on open, so on a client a Stop pressed in the menu left the footer
+-- saying "Stop queue" until the page was reopened: the new state only arrives with the event.
+-- Called on the server from broadcastQueueState and on clients when the event lands.
+function FieldQueue:notifyMenuQueueChanged(vehicle)
+    local menu = g_fieldQueueMenu
+    if menu == nil or menu.onQueueStateChanged == nil then return end
+    menu:onQueueStateChanged(vehicle)
+end
+
 function FieldQueue:broadcastQueueState(vehicle)
-    local frame = FieldQueuePDAFrame.instance
-    if frame ~= nil and self:getEnteredVehicle() == vehicle then
-        frame:refreshJobList()
-    end
+    self:notifyMenuQueueChanged(vehicle)
     if g_server ~= nil then
         g_server:broadcastEvent(FQQueueUpdateEvent.new(vehicle, self.queues[vehicle]))
     end
 end
 
 function FieldQueue:broadcastSavedQueues()
-    local frame = FieldQueuePDAFrame.instance
-    if frame ~= nil then
-        frame:refreshSavedQueueList()
-    end
     if g_server ~= nil then
         local names = {}
         for name, _ in pairs(self.savedQueues) do
@@ -2052,11 +3302,8 @@ end
 --------------------------------------------------------
 
 function FieldQueue:openMenuCmd()
-    if FieldQueuePDAFrame.instance ~= nil then
-        FieldQueuePDAFrame.show()
-    else
-        print("[FieldQueue] GUI not loaded!")
-    end
+    -- The PDA page this used to open is gone; the standalone menu is the menu.
+    FieldQueueMenu.show()
 end
 
 function FieldQueue:debugTest()
@@ -2084,11 +3331,14 @@ function FieldQueue:debugTest()
     end
 
     local queue = self:getOrCreateQueue(vehicle)
-    print(string.format("[FieldQueue] Queue: %d jobs, job %d/%d, status=%s",
-        #queue.jobs, queue.currentJobIndex, #queue.jobs, queue.state))
+    print(string.format("[FieldQueue] Queue: %d jobs, job %d/%d, status=%s, running=%s, resumable=%s",
+        #queue.jobs, queue.currentJobIndex, #queue.jobs, queue.state,
+        tostring(queue.isRunning), tostring(queue.resumable)))
     for i, job in ipairs(queue.jobs) do
         local marker  = self.adMarkers[job.adTargetName] and "OK" or "?"
-        local courseOk = (self.cpCourseFiles[job.cpCourseName] or self.courses[job.cpCourseName]) and "OK" or "MISSING"
+        local inLibrary = FieldQueueCourses ~= nil and FieldQueueCourses.library[job.cpCourseName] ~= nil
+        local courseOk = (self.cpCourseFiles[job.cpCourseName] or self.courses[job.cpCourseName] or inLibrary)
+            and "OK" or "MISSING"
         local waitInfo = ""
         if job.adWaitName ~= nil and job.adWaitName ~= "" then
             waitInfo = string.format(", wait=%s [%s]", job.adWaitName,
@@ -2096,6 +3346,127 @@ function FieldQueue:debugTest()
         end
         print(string.format("  Job %d: AD=%s [%s], CP=%s [%s]%s",
             i, job.adTargetName, marker, job.cpCourseName, courseOk, waitInfo))
+    end
+end
+
+--------------------------------------------------------
+-- Dedicated server: full update rate while a queue runs
+--------------------------------------------------------
+-- A dedicated server with no player connected runs 5 update loops per second instead of about 58.
+-- That is the game's own doing, not the hoster's: its DedicatedServer class has :lowerFramerate()
+-- and :raiseFramerate() (MIN_FRAME_LIMIT = 5, MAX_FRAME_LIMIT = 60) and calls both right after the
+-- map is loaded, ending on "lower" -- whether or not "pause if empty" is set. On the user's server
+-- the rate follows players joining and leaving; that this also goes through those two calls is
+-- likely but was not observed.
+--
+-- At 5 loops per second Courseplay and AutoDrive keep running, but 4 to 5 times slower, and a
+-- spreader empties by time and not by distance, so it wastes its load and has to refill far more
+-- often. On the user's server (2026-11-23) a four-field lime queue took 6 h 52 min instead of
+-- about 2 h, which looked like fields being worked twice. Measured on a local dedicated server
+-- (2026-11-24): empty 5.0 loops/s; after raiseFramerate() called from a mod 57.8 loops/s.
+--
+-- So: while any queue is running, the server keeps its full rate; when the last queue ends it
+-- gets the game's idle rate back. A player being connected always means full rate -- that part
+-- stays the game's business and is never touched here.
+--
+-- Two mechanisms, because only the first half could be tried out (a second licence would be
+-- needed to join the local test server): the game's two switches are wrapped, and independently
+-- the loop rate is MEASURED once a second -- slow, nobody connected and a queue running means
+-- "raise", however the game got there.
+FieldQueue.SERVER_RATE_SLOW = 20   -- loops per second; the idle rate is 5, the full rate about 58
+FieldQueue.serverRate = {
+    installed  = false,
+    idleWanted = false,   -- the game's last word: true after its lowerFramerate, false after raiseFramerate
+    held       = false,   -- we are keeping the full rate against the game's wish
+    timer      = 0,       -- ms in the current measuring window
+    loops      = 0,       -- update loops in it
+}
+
+function FieldQueue.anyQueueRunning()
+    for _, queue in pairs(FieldQueue.queues) do
+        if queue ~= nil and queue.isRunning then return true end
+    end
+    return false
+end
+
+-- Wraps the two switches on the dedicated server's class, so that the game's own calls pass
+-- through here. `server` is g_dedicatedServer.
+function FieldQueue.installServerRateGuard(server)
+    local sr = FieldQueue.serverRate
+    if sr.installed or server == nil then return false end
+
+    local mt  = getmetatable(server)
+    local cls = (mt ~= nil and type(mt.__index) == "table") and mt.__index or server
+    if type(cls.lowerFramerate) ~= "function" or type(cls.raiseFramerate) ~= "function" then
+        print("[FieldQueue] Dedicated server: the game's update rate switch was not found - with no player connected, queues will run slowly")
+        return false
+    end
+
+    sr.installed, sr.server, sr.class = true, server, cls
+    sr.lower, sr.raise = cls.lowerFramerate, cls.raiseFramerate
+    -- Nobody is connected while the map loads. If the game has already switched down, this is the
+    -- truth; if it has not yet, its own calls right after loading set it again.
+    sr.idleWanted, sr.held, sr.timer, sr.loops = true, false, 0, 0
+
+    cls.lowerFramerate = function(self, ...)
+        sr.idleWanted = true
+        if FieldQueue.anyQueueRunning() then
+            if not sr.held then
+                sr.held = true
+                print("[FieldQueue] Dedicated server: no player connected, but a queue is running - keeping the full update rate")
+            end
+            return
+        end
+        return sr.lower(self, ...)
+    end
+    cls.raiseFramerate = function(self, ...)
+        sr.idleWanted, sr.held = false, false
+        return sr.raise(self, ...)
+    end
+    return true
+end
+
+function FieldQueue.removeServerRateGuard()
+    local sr = FieldQueue.serverRate
+    if not sr.installed then return end
+    sr.class.lowerFramerate, sr.class.raiseFramerate = sr.lower, sr.raise
+    sr.installed, sr.held = false, false
+end
+
+-- Is no player connected? The dedicated server itself counts as one user (measured: 1 when empty).
+-- Falls back to what the game last asked for if the user list cannot be read.
+function FieldQueue.serverIsEmpty()
+    local ok, users = pcall(function() return g_currentMission.userManager:getNumberOfUsers() end)
+    if ok and type(users) == "number" then return users <= 1 end
+    return FieldQueue.serverRate.idleWanted
+end
+
+-- Every loop, server side; acts once a second. Covers what the wrapped calls cannot: a queue that
+-- starts running while the server already idles (restored after a restart), the last queue
+-- ending, and the game switching down by some way that does not pass the wrapper.
+function FieldQueue.updateServerRate(dt)
+    local sr = FieldQueue.serverRate
+    if not sr.installed then return end
+    sr.loops = sr.loops + 1
+    sr.timer = sr.timer + (dt or 0)
+    if sr.timer < 1000 then return end
+    local rate = sr.loops * 1000 / sr.timer
+    sr.loops, sr.timer = 0, 0
+
+    if FieldQueue.anyQueueRunning() then
+        if rate < FieldQueue.SERVER_RATE_SLOW and FieldQueue.serverIsEmpty() then
+            pcall(sr.raise, sr.server)
+            if not sr.held then
+                print(string.format("[FieldQueue] Dedicated server: no player connected and a queue is running at %.0f loops/s - switching to the full update rate", rate))
+            end
+            sr.held = true
+        end
+    elseif sr.held then
+        sr.held = false
+        if FieldQueue.serverIsEmpty() then
+            pcall(sr.lower, sr.server)
+            print("[FieldQueue] Dedicated server: no queue is running any more - back to the idle update rate")
+        end
     end
 end
 
@@ -2113,11 +3484,17 @@ function FieldQueueRegister:loadMap(name)
         FieldQueue:loadSavedQueues()
         FieldQueue.syncObject = FieldQueueSync.new(g_server ~= nil, g_client ~= nil)
         FieldQueue.syncObject:register(false)
+        if g_dedicatedServer ~= nil then
+            local okRate, errRate = pcall(FieldQueue.installServerRateGuard, g_dedicatedServer)
+            if not okRate then
+                print("[FieldQueue] ERROR: the update rate guard could not be set up: " .. tostring(errRate))
+            end
+        end
     end
 
     if g_gui ~= nil then
         g_gui:loadProfiles(Utils.getFilename("gui/guiProfiles.xml", FieldQueue.MOD_DIR))
-        -- Saving uses the base-game TextInputDialog (see FieldQueuePDAFrame:onClickSaveQueue);
+        -- Saving uses the base-game TextInputDialog (see FieldQueueMapFrame:onClickSaveQueue);
         -- no custom save dialog needs to be loaded here.
 
         -- The standalone menu is a screen of its own, loaded after the profiles it may rely on.
@@ -2169,8 +3546,16 @@ local function registerToVehicleTypes(typeManager)
 end
 
 TypeManager.validateTypes = Utils.prependedFunction(TypeManager.validateTypes, registerToVehicleTypes)
+AISystem.stopJob = Utils.prependedFunction(AISystem.stopJob, FieldQueue.onAiJobStop)
+
+function FieldQueueRegister:update(dt)
+    if FieldQueue.serverRate.installed then
+        FieldQueue.updateServerRate(dt)
+    end
+end
 
 function FieldQueueRegister:deleteMap()
+    FieldQueue.removeServerRateGuard()
     if FieldQueue.syncObject ~= nil then
         FieldQueue.syncObject:delete()
         FieldQueue.syncObject = nil

@@ -583,6 +583,15 @@ end
 
 -- The single best marker for a field, or nil. This is what the UI pre-selects when a field is
 -- picked; it is always shown and always overridable, never applied silently.
+-- World position of an AutoDrive destination, by name. nil, nil when it is not in the graph.
+function FieldQueueFields:getMarkerPosition(name, vehicle)
+    if name == nil or name == "" then return nil, nil end
+    for _, m in ipairs(self:getMarkerPositions(vehicle)) do
+        if m.name == name then return m.x, m.z end
+    end
+    return nil, nil
+end
+
 function FieldQueueFields:getBestMarkerForField(key, vehicle)
     local list = self:getMarkersForField(key, vehicle)
     return list ~= nil and list[1] or nil

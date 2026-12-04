@@ -47,7 +47,11 @@ FieldQueueCourses.active  = nil    -- the one request currently running, or nil
 -- Width is rounded to 0.1 m -- the same granularity as CP's own work width setting, so two
 -- vehicles the player considers identical cannot land on different keys through float noise.
 function FieldQueueCourses.libKey(fieldKey, workWidth)
-    return string.format("%s@%.1f", tostring(fieldKey), tonumber(workWidth) or 0)
+    -- Rounded arithmetically first, not left to %.1f: a width crosses the network as a 32-bit
+    -- float, and 6.05 formats as "6.0" from the client's double but "6.1" from the server's
+    -- float (6.0500002). Rounding to a tenth before formatting gives both ends the same key.
+    local w = math.floor((tonumber(workWidth) or 0) * 10 + 0.5) / 10
+    return string.format("%s@%.1f", tostring(fieldKey), w)
 end
 
 -- Accept "12", "game:12" or "custom:Nordfeld" so console use stays short. Returns nil when the
@@ -74,6 +78,50 @@ function FieldQueueCourses.getWorkWidth(vehicle)
     local okW, w = pcall(function() return settings.workWidth:getValue() end)
     if not okW or type(w) ~= "number" or w <= 0 then return nil end
     return w
+end
+
+-- Which course a machine drives on a field depends on what it does there, not only on its width.
+-- Chopping maize, the header's own width. Picking up grass, the swaths -- and they lie where the
+-- swather drove, so a chopper with a 3 m pickup follows the swather's 13.7 m course (2026-11-01).
+local function anyChild(vehicle, test)
+    if vehicle == nil or vehicle.getChildVehicles == nil then return false end
+    local ok, children = pcall(function() return vehicle:getChildVehicles() end)
+    if not ok or children == nil then return false end
+    for _, v in ipairs(children) do
+        if test(v) then return true end
+    end
+    return false
+end
+
+-- A rake on the rig (rotary or belt): its courses are where the swaths end up.
+function FieldQueueCourses.hasWindrower(vehicle)
+    return anyChild(vehicle, function(v) return v.spec_windrower ~= nil end)
+end
+
+-- A pickup on the rig: a chopper's pickup header (a cutter with a fill type converter collects
+-- windrows, not standing crop -- a maize or grain header has none), or a forage wagon's or
+-- baler's pickup.
+function FieldQueueCourses.picksUpWindrows(vehicle)
+    return anyChild(vehicle, function(v)
+        return v.spec_pickup ~= nil or (v.spec_cutter ~= nil and v.spec_cutter.fillTypeConverter ~= nil)
+    end)
+end
+
+-- The course a vehicle drives on a field when nobody chose another: for a pickup the swather's
+-- (the widest course a rake has driven there), for everything else its own width. Returns that
+-- width and the stored entry, which is nil when the course is still to be generated -- and then
+-- the width is always the vehicle's own, the width generation uses.
+function FieldQueueCourses:defaultFor(fieldKey, vehicle)
+    local width = self.getWorkWidth(vehicle)
+    if fieldKey ~= nil and self.picksUpWindrows(vehicle) then
+        for _, e in ipairs(self:getVariants(fieldKey)) do   -- widest first
+            if e.windrower and (width == nil or e.workWidth > width + 0.05) then
+                return e.workWidth, e
+            end
+        end
+    end
+    if width == nil then return nil, nil end
+    return width, fieldKey ~= nil and self:get(fieldKey, width) or nil
 end
 
 --------------------------------------------------------
@@ -110,6 +158,7 @@ function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin)
         course      = course,
         vehicleName = vehicle ~= nil and vehicle:getName() or "?",
         origin      = origin or "generated",   -- "generated" | "captured" | "loaded"
+        windrower   = FieldQueueCourses.hasWindrower(vehicle),   -- a rake's: where the swaths lie
         savedDay    = g_currentMission ~= nil and g_currentMission.environment ~= nil
                       and g_currentMission.environment.currentDay or 0,
         waypoints   = course.waypoints ~= nil and #course.waypoints or 0,
@@ -117,13 +166,114 @@ function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin)
     self.library[key] = entry
     FieldQueue.vlog(string.format("[FieldQueue] Course stored: %s (%d wp, %s, %s)",
         key, entry.waypoints, entry.vehicleName, entry.origin))
+    self:changed(nil)
     return entry
 end
 
 function FieldQueueCourses:remove(libKey)
     if self.library[libKey] == nil then return false end
     self.library[libKey] = nil
+    self:changed(libKey)
     return true
+end
+
+--------------------------------------------------------
+-- Multiplayer
+--------------------------------------------------------
+-- The server holds the library (it is in the savegame). Clients hold its CATALOGUE -- every entry
+-- minus the waypoints -- which is all a client needs: to offer stored variants, to know what not
+-- to generate, to list and delete on the courses page. Course bodies travel one way only, client
+-- to server (FQCourseSyncEvent), because clients are where Courseplay's generator runs.
+
+-- After any change: the server re-broadcasts its catalogue; a client that removed an entry tells
+-- the server. A client's own store() is local until the body is shipped (see pushToServer and
+-- FieldQueue:startQueueFromJobs).
+function FieldQueueCourses:changed(removedKey)
+    if g_currentMission == nil then return end
+    if g_currentMission:getIsServer() then
+        if g_server ~= nil and FQCourseCatalogEvent ~= nil then
+            g_server:broadcastEvent(FQCourseCatalogEvent.new())
+        end
+    elseif removedKey ~= nil and g_client ~= nil and FQCourseDeleteEvent ~= nil then
+        g_client:getServerConnection():sendEvent(FQCourseDeleteEvent.new(removedKey))
+    end
+end
+
+-- The server's catalogue, applied on a client. Entries this client generated itself keep their
+-- body (it is what gets shipped when the queue starts); their provenance is the server's once the
+-- server has them. A body fetched from the server (fromServer) is kept only while the server's
+-- entry is evidently the same one -- same waypoint count, same day -- and dropped otherwise, to
+-- be fetched again if wanted. Everything else is replaced by what the server says exists.
+function FieldQueueCourses:applyCatalog(entries)
+    local fetched, fresh = {}, {}
+    for key, e in pairs(self.library) do
+        if e.course ~= nil then
+            if e.fromServer then fetched[key] = e else fresh[key] = e end
+        end
+    end
+    for _, e in ipairs(entries or {}) do
+        local mine = fresh[e.libKey]
+        local got  = fetched[e.libKey]
+        if mine ~= nil then
+            e.course = mine.course
+        elseif got ~= nil and got.waypoints == e.waypoints and got.savedDay == e.savedDay then
+            e.course = got.course
+            e.fromServer = true
+        end
+        fresh[e.libKey] = e
+    end
+    self.library = fresh
+    if g_fieldQueueMenu ~= nil and g_fieldQueueMenu.onCoursesChanged ~= nil then
+        g_fieldQueueMenu:onCoursesChanged()
+    end
+end
+
+-- A body the server sent on request (see ensureBody). Attached to the catalogue entry, or filed
+-- as a new one if the catalogue has moved on meanwhile; either way marked as the server's, so it
+-- is never shipped back and is dropped when the server's entry changes.
+function FieldQueueCourses:attachBody(fieldKey, workWidth, course)
+    if fieldKey == nil or workWidth == nil or course == nil then return end
+    local key = self.libKey(fieldKey, workWidth)
+    local entry = self.library[key]
+    if entry == nil then
+        entry = {
+            libKey = key, fieldKey = fieldKey, workWidth = workWidth, vehicleName = "?",
+            origin = "loaded", savedDay = 0,
+        }
+        self.library[key] = entry
+    end
+    entry.course        = course
+    entry.waypoints     = course.waypoints ~= nil and #course.waypoints or entry.waypoints
+    entry.fromServer    = true
+    entry.bodyRequested = nil
+    if g_fieldQueueMenu ~= nil and g_fieldQueueMenu.onCoursesChanged ~= nil then
+        g_fieldQueueMenu:onCoursesChanged()
+    end
+end
+
+-- The waypoints of a library course, for LOOKING at it. On the server and in single player they
+-- are here. On a client they are asked for -- once per entry -- and this returns nil until the
+-- answer arrives, so a caller that draws every frame just draws the course when it is there.
+function FieldQueueCourses:ensureBody(libKey, vehicle)
+    local entry = self.library[libKey]
+    if entry == nil then return nil end
+    if entry.course ~= nil then return entry.course end
+    if entry.bodyRequested then return nil end
+    if g_currentMission == nil or g_currentMission:getIsServer() then return nil end
+    if g_client == nil or FQCourseRequestEvent == nil or vehicle == nil then return nil end
+    entry.bodyRequested = true
+    g_client:getServerConnection():sendEvent(FQCourseRequestEvent.new(vehicle, libKey))
+    return nil
+end
+
+-- Ship a course body to the server (client only). The queue start does this for its own jobs;
+-- the courses page needs it for a regenerate or capture that is not about to be started.
+function FieldQueueCourses:pushToServer(entry, vehicle)
+    if entry == nil or entry.course == nil or vehicle == nil then return end
+    if g_currentMission == nil or g_currentMission:getIsServer() then return end
+    if g_client == nil or FQCourseSyncEvent == nil then return end
+    g_client:getServerConnection():sendEvent(FQCourseSyncEvent.new(vehicle, entry.fieldKey,
+        entry.workWidth, entry.course, vehicle.getName ~= nil and vehicle:getName() or "?"))
 end
 
 -- The escape hatch for a hand-tuned course. We never read CP's course files, so without this a
@@ -136,12 +286,57 @@ function FieldQueueCourses:captureFromVehicle(fieldKey, vehicle)
     if not ok or courses == nil or courses[1] == nil then return nil, "no course loaded in the vehicle" end
     local course = courses[1]
     if course.waypoints == nil or #course.waypoints == 0 then return nil, "loaded course has no waypoints" end
+    -- File a COPY. Courseplay edits the course a vehicle holds in place, so storing the live
+    -- object would let the next edit in CP's course editor silently rewrite the library entry.
+    if course.copy ~= nil then
+        local okCopy, copy = pcall(function() return course:copy() end)
+        if okCopy and copy ~= nil then course = copy end
+    end
     -- Prefer the course's OWN work width over the vehicle's current setting: the course is the
     -- artefact being filed, and its width is what makes it reusable or not.
     local width = course.workWidth
     if width == nil or width <= 0 then width = self.getWorkWidth(vehicle) end
     if width == nil then return nil, "could not determine a work width" end
     return self:store(fieldKey, course, width, vehicle, "captured")
+end
+
+-- The course a vehicle currently holds, or nil. What the map page's "vehicle's loaded course"
+-- choice and the courses page's capture are about.
+function FieldQueueCourses.vehicleLoadedCourse(vehicle)
+    if vehicle == nil or vehicle.getCpCourses == nil then return nil end
+    local ok, courses = pcall(function() return vehicle:getCpCourses() end)
+    if not ok or courses == nil or courses[1] == nil then return nil end
+    local course = courses[1]
+    if course.waypoints == nil or #course.waypoints == 0 then return nil end
+    return course
+end
+
+-- The other direction: put a library course ON a vehicle, to drive it by hand with Courseplay,
+-- edit it in CP's course editor, or save it through CP's own menu. The vehicle gets a COPY (see
+-- captureFromVehicle for why). Courseplay syncs the assignment itself -- setFieldWorkCourse raises
+-- onCpCourseChange, which sends CP's CoursesEvent -- so on a client only the request travels and
+-- the server, which has the body, does the assignment.
+function FieldQueueCourses:loadIntoVehicle(libKey, vehicle)
+    if vehicle == nil or libKey == nil then return false, "no vehicle" end
+    if g_currentMission ~= nil and not g_currentMission:getIsServer() then
+        if g_client ~= nil and FQLoadLibraryCourseEvent ~= nil then
+            g_client:getServerConnection():sendEvent(FQLoadLibraryCourseEvent.new(vehicle, libKey))
+            return true
+        end
+        return false, "no connection to the server"
+    end
+    local entry = self.library[libKey]
+    if entry == nil or entry.course == nil then return false, "course is not in the library" end
+    if vehicle.setFieldWorkCourse == nil then return false, "vehicle has no Courseplay" end
+    local ok, err = pcall(function()
+        local course = entry.course
+        if course.copy ~= nil then course = course:copy(vehicle) end
+        vehicle:setFieldWorkCourse(course)
+    end)
+    if not ok then return false, tostring(err) end
+    FieldQueue.vlog(string.format("[FieldQueue] Course %s loaded onto %s", libKey,
+        vehicle.getName ~= nil and vehicle:getName() or "vehicle"))
+    return true
 end
 
 --------------------------------------------------------
@@ -151,7 +346,18 @@ end
 -- Queue a course generation. Returns false only when the request cannot be formed at all; an
 -- accepted request reports its outcome through the callback, which always fires exactly once.
 ---@param callback function|nil callback(entry, err) -- entry is nil on failure
-function FieldQueueCourses:generate(fieldKey, vehicle, callback)
+-- Where a generated course should START: at the AutoDrive destination the tractor arrives at,
+-- because that is where it will be standing when Courseplay takes over. Started anywhere else,
+-- the first thing a fresh job does is drive across the field it is about to work.
+function FieldQueueCourses.startHintForMarker(markerName, vehicle)
+    local x, z = FieldQueueFields:getMarkerPosition(markerName, vehicle)
+    if x == nil then return nil end
+    return { x = x, z = z }
+end
+
+---@param startHint table|nil {x, z} where the course should start; defaults to the field's best
+---                 AutoDrive destination, then to the field's interior anchor
+function FieldQueueCourses:generate(fieldKey, vehicle, callback, startHint)
     local field = FieldQueueFields:getField(fieldKey, vehicle)
     if field == nil then
         if callback then callback(nil, "unknown field: " .. tostring(fieldKey)) end
@@ -167,11 +373,17 @@ function FieldQueueCourses:generate(fieldKey, vehicle, callback)
         return false
     end
 
+    if startHint == nil then
+        local best = FieldQueueFields:getBestMarkerForField(fieldKey, vehicle)
+        if best ~= nil then startHint = self.startHintForMarker(best.name, vehicle) end
+    end
+
     table.insert(self.pending, {
         fieldKey  = fieldKey,
         field     = field,
         vehicle   = vehicle,
         workWidth = width,
+        startPos  = startHint,
         callback  = callback,
         elapsed   = 0,
     })
@@ -240,33 +452,63 @@ function FieldQueueCourses:startNext()
         return
     end
 
-    -- Start from the field's verified interior anchor, not the vehicle: the vehicle is usually
-    -- nowhere near the field when a queue is being planned. It must be dx/dz rather than the
-    -- centroid cx/cz -- the centroid of a concave field can sit outside it, and field boundary
-    -- detection started off the field returns no polygon at all, which reads as "generator
-    -- returned no course" with nothing to say why.
-    local startPos = { x = req.field.dx, z = req.field.dz }
+    -- TWO positions, because Courseplay's generator takes two steps that want different things.
+    --
+    -- DETECTION must start ON the field, so it uses the field's verified interior anchor dx/dz --
+    -- not the vehicle (usually nowhere near the field while a queue is planned) and not the
+    -- centroid cx/cz (the centroid of a concave field can sit outside it, and detection started
+    -- off the field returns no polygon at all, which reads as "generator returned no course").
+    --
+    -- GENERATION then takes a start location of its own, which need not be on the field: it picks
+    -- the corner and baseline edge nearest to it. That is the AutoDrive destination the tractor
+    -- arrives at (req.startPos), so the course begins where the tractor is standing.
+    local detectPos = { x = req.field.dx, z = req.field.dz }
+    local startPos  = req.startPos or detectPos
 
-    FieldQueue.vlog(string.format("[FieldQueue] Generating course: %s @ %.1fm from x=%.0f z=%.0f",
-        req.fieldKey, req.workWidth, startPos.x, startPos.z))
+    FieldQueue.vlog(string.format(
+        "[FieldQueue] Generating course: %s @ %.1fm, detect at x=%.0f z=%.0f, start near x=%.0f z=%.0f",
+        req.fieldKey, req.workWidth, detectPos.x, detectPos.z, startPos.x, startPos.z))
+
+    -- May fire on a later frame, or synchronously if CP fails fast; either is fine.
+    local function onCourse(_, course)
+        if FieldQueueCourses.active ~= req then return end
+        FieldQueueCourses.active = nil
+        if course == nil then
+            finish(req, nil, "generator returned no course (field too small or unreachable?)")
+        else
+            local entry = FieldQueueCourses:store(req.fieldKey, course, req.workWidth,
+                vehicle, "generated")
+            finish(req, entry, nil)
+        end
+    end
 
     local ok = pcall(function()
-        cgi:startGenerationWithDetection(startPos, vehicle, settings, self, function(_, course)
-            -- May fire on a later frame, or synchronously if CP fails fast; either is fine.
-            if FieldQueueCourses.active ~= req then return end
-            FieldQueueCourses.active = nil
-            if course == nil then
-                finish(req, nil, "generator returned no course (field too small or unreachable?)")
-            else
-                local entry = FieldQueueCourses:store(req.fieldKey, course, req.workWidth,
-                    vehicle, "generated")
-                finish(req, entry, nil)
-            end
-        end)
+        if cgi.startGeneration == nil then
+            -- An older Courseplay without the two-step interface: one position has to serve both.
+            cgi:startGenerationWithDetection(detectPos, vehicle, settings, self, onCourse)
+            return
+        end
+        vehicle:cpDetectFieldBoundary(detectPos.x, detectPos.z, self,
+            function(_, _, fieldPolygon, islandPolygons)
+                if FieldQueueCourses.active ~= req then return end
+                if fieldPolygon == nil then
+                    FieldQueueCourses.active = nil
+                    finish(req, nil, "field boundary detection found no field")
+                    return
+                end
+                local okGen, errGen = pcall(function()
+                    cgi:startGeneration(startPos, vehicle, settings, self, onCourse,
+                        fieldPolygon, islandPolygons)
+                end)
+                if not okGen and FieldQueueCourses.active == req then
+                    FieldQueueCourses.active = nil
+                    finish(req, nil, "course generation raised an error: " .. tostring(errGen))
+                end
+            end)
     end)
     if not ok then
         self.active = nil
-        finish(req, nil, "startGenerationWithDetection raised an error")
+        finish(req, nil, "starting the field boundary detection raised an error")
     end
 end
 
@@ -318,6 +560,7 @@ local function getSchema(vehicle)
     schema:register(XMLValueType.STRING, base .. "#vehicleName", "Vehicle that produced it")
     schema:register(XMLValueType.STRING, base .. "#origin",      "generated or captured")
     schema:register(XMLValueType.INT,    base .. "#savedDay",    "In-game day it was stored")
+    schema:register(XMLValueType.BOOL,   base .. "#windrower",   "Driven by a rake: where the swaths lie")
     local ok = pcall(function()
         env.CpCourseManager.registerXmlSchemaValues(schema, base .. ".Course")
     end)
@@ -354,6 +597,7 @@ function FieldQueueCourses:save(vehicle)
             xmlFile:setValue(base .. "#vehicleName", entry.vehicleName or "?")
             xmlFile:setValue(base .. "#origin",      entry.origin or "generated")
             xmlFile:setValue(base .. "#savedDay",    entry.savedDay or 0)
+            xmlFile:setValue(base .. "#windrower",   entry.windrower == true)
             local ok = pcall(function() entry.course:saveToXml(xmlFile, base .. ".Course") end)
             if ok then
                 saved = saved + 1
@@ -377,6 +621,8 @@ local function warnLoadFailed(reason)
 end
 
 function FieldQueueCourses:load(vehicle)
+    -- Clients get the catalogue from the server; a file on this machine is some other game's.
+    if g_currentMission ~= nil and not g_currentMission:getIsServer() then return false end
     local path = getStorePath()
     -- No store yet is the normal state for a new savegame, so it stays quiet.
     if path == nil or not fileExists(path) then return false end
@@ -419,6 +665,7 @@ function FieldQueueCourses:load(vehicle)
                 vehicleName = xmlFile:getValue(base .. "#vehicleName") or "?",
                 origin      = xmlFile:getValue(base .. "#origin") or "generated",
                 savedDay    = xmlFile:getValue(base .. "#savedDay") or 0,
+                windrower   = xmlFile:getValue(base .. "#windrower") == true,
                 waypoints   = course.waypoints ~= nil and #course.waypoints or 0,
             }
             loaded = loaded + 1
@@ -428,6 +675,7 @@ function FieldQueueCourses:load(vehicle)
 
     xmlFile:delete()
     FieldQueue.vlog(string.format("[FieldQueue] Course store loaded: %d courses from %s", loaded, path))
+    self:changed(nil)
     return true
 end
 

@@ -21,6 +21,7 @@ FieldQueueSaved.XML_ROOT = "FieldQueueQueues"
 
 FieldQueueSaved.queues = {}   -- name -> array of job tables
 FieldQueueSaved.order  = {}   -- name -> position, so the list keeps the player's own order
+FieldQueueSaved.crewDump = {} -- name -> where a harvester's unloaders dump on that round
 
 local function getPath()
     if g_currentMission == nil or g_currentMission.missionInfo == nil then return nil end
@@ -59,6 +60,7 @@ function FieldQueueSaved:move(name, delta)
     table.insert(names, to, name)
     self.order = {}
     for i, n in ipairs(names) do self.order[n] = i end
+    self:changed("move", name, nil, delta)
     return to
 end
 
@@ -68,8 +70,9 @@ end
 
 -- Store a copy. Holding the caller's table would let the menu keep editing a queue that has
 -- supposedly been saved.
-function FieldQueueSaved:save(name, jobs)
+function FieldQueueSaved:save(name, jobs, crewDump)
     if name == nil or name == "" or jobs == nil then return false end
+    self.crewDump[name] = (crewDump ~= nil and crewDump ~= "") and crewDump or nil
     local copy = {}
     for _, j in ipairs(jobs) do
         table.insert(copy, {
@@ -79,6 +82,8 @@ function FieldQueueSaved:save(name, jobs)
             adSecondName = j.adSecondName,
             fillTypeName = j.fillTypeName,
             adWaitName   = j.adWaitName,
+            adReturnName = j.adReturnName,
+            seedFruit    = j.seedFruit,
             -- Only a deliberately chosen variant is kept; "generate" is a decision to remake the
             -- course, and re-running it later should generate for whatever vehicle is used then.
             courseWidth  = (type(j.courseWidth) == "number") and j.courseWidth or nil,
@@ -91,6 +96,7 @@ function FieldQueueSaved:save(name, jobs)
     end
     self.queues[name] = copy
     FieldQueue.vlog(string.format("[FieldQueue] Queue '%s' saved (%d job(s))", name, #copy))
+    self:changed("set", name, copy, nil, self.crewDump[name])
     return true
 end
 
@@ -98,7 +104,39 @@ function FieldQueueSaved:delete(name)
     if self.queues[name] == nil then return false end
     self.queues[name] = nil
     self.order[name] = nil
+    self.crewDump[name] = nil
+    self:changed("delete", name)
     return true
+end
+
+--------------------------------------------------------
+-- Multiplayer
+--------------------------------------------------------
+
+-- The server owns the list: it is the one copy written to disk, and it sends the whole list to
+-- every client after any change (and to a joining client, via FieldQueueSync). A client applies
+-- its own change at once, so the page reflects it without a round trip, and forwards it; the
+-- server's broadcast then confirms it -- or corrects it, if two players changed the same thing.
+function FieldQueueSaved:changed(op, name, jobs, delta, crewDump)
+    if g_currentMission == nil then return end
+    if g_currentMission:getIsServer() then
+        if g_server ~= nil and FQSavedQueuesSyncEvent ~= nil then
+            g_server:broadcastEvent(FQSavedQueuesSyncEvent.new())
+        end
+    elseif g_client ~= nil and FQSavedQueueOpEvent ~= nil then
+        g_client:getServerConnection():sendEvent(FQSavedQueueOpEvent.new(op, name, jobs, delta, crewDump))
+    end
+end
+
+-- The server's list, wholesale. Replaces rather than merges: nothing a client holds that the
+-- server does not is worth keeping, since only the server's copy survives the session.
+function FieldQueueSaved:applySync(queues, order, crewDump)
+    self.queues   = queues or {}
+    self.order    = order or {}
+    self.crewDump = crewDump or {}
+    if g_fieldQueueMenu ~= nil and g_fieldQueueMenu.onSavedQueuesChanged ~= nil then
+        g_fieldQueueMenu:onSavedQueuesChanged()
+    end
 end
 
 --------------------------------------------------------
@@ -112,6 +150,7 @@ local function getSchema()
     local base = FieldQueueSaved.XML_ROOT .. ".queue(?)"
     schema:register(XMLValueType.STRING, base .. "#name", "Queue name")
     schema:register(XMLValueType.INT, base .. "#order", "Position in the list")
+    schema:register(XMLValueType.STRING, base .. "#crewDump", "Where a harvester's unloaders dump")
     local job = base .. ".job(?)"
     schema:register(XMLValueType.STRING, job .. "#fieldKey",     "Field key")
     schema:register(XMLValueType.INT,    job .. "#adMode",       "AutoDrive mode")
@@ -119,6 +158,8 @@ local function getSchema()
     schema:register(XMLValueType.STRING, job .. "#adSecondName", "Second destination")
     schema:register(XMLValueType.STRING, job .. "#fillTypeName", "Fill type")
     schema:register(XMLValueType.STRING, job .. "#adWaitName",   "Wait point")
+    schema:register(XMLValueType.STRING, job .. "#adReturnName", "Return destination")
+    schema:register(XMLValueType.STRING, job .. "#seedFruit",    "Crop for a sowing machine")
     schema:register(XMLValueType.FLOAT,  job .. "#courseWidth",  "Chosen course width")
     xmlSchema = schema
     return xmlSchema
@@ -135,6 +176,7 @@ function FieldQueueSaved:store()
         local base = string.format("%s.queue(%d)", self.XML_ROOT, qi)
         xmlFile:setValue(base .. "#name", name)
         xmlFile:setValue(base .. "#order", self.order[name] or qi + 1)
+        if self.crewDump[name] ~= nil then xmlFile:setValue(base .. "#crewDump", self.crewDump[name]) end
         for ji, j in ipairs(self.queues[name]) do
             local key = string.format("%s.job(%d)", base, ji - 1)
             xmlFile:setValue(key .. "#fieldKey", j.fieldKey or "")
@@ -143,6 +185,8 @@ function FieldQueueSaved:store()
             if j.adSecondName ~= nil then xmlFile:setValue(key .. "#adSecondName", j.adSecondName) end
             if j.fillTypeName ~= nil then xmlFile:setValue(key .. "#fillTypeName", j.fillTypeName) end
             if j.adWaitName   ~= nil then xmlFile:setValue(key .. "#adWaitName",   j.adWaitName) end
+            if j.adReturnName ~= nil then xmlFile:setValue(key .. "#adReturnName", j.adReturnName) end
+            if j.seedFruit    ~= nil then xmlFile:setValue(key .. "#seedFruit",    j.seedFruit) end
             if j.courseWidth  ~= nil then xmlFile:setValue(key .. "#courseWidth",  j.courseWidth) end
         end
         qi = qi + 1
@@ -155,6 +199,9 @@ function FieldQueueSaved:store()
 end
 
 function FieldQueueSaved:load()
+    -- Clients get the list from the server. Reading a file here would show whatever this
+    -- machine last hosted, which is not this game's list.
+    if g_currentMission ~= nil and not g_currentMission:getIsServer() then return false end
     local path = getPath()
     if path == nil or not fileExists(path) then return false end
     local xmlFile = XMLFile.loadIfExists("fqQueues", path, getSchema())
@@ -166,6 +213,7 @@ function FieldQueueSaved:load()
 
     self.queues = {}
     self.order = {}
+    self.crewDump = {}
     local qi = 0
     while true do
         local base = string.format("%s.queue(%d)", self.XML_ROOT, qi)
@@ -184,12 +232,15 @@ function FieldQueueSaved:load()
                 adSecondName = xmlFile:getValue(key .. "#adSecondName"),
                 fillTypeName = xmlFile:getValue(key .. "#fillTypeName"),
                 adWaitName   = xmlFile:getValue(key .. "#adWaitName"),
+                adReturnName = xmlFile:getValue(key .. "#adReturnName"),
+                seedFruit    = xmlFile:getValue(key .. "#seedFruit"),
                 courseWidth  = xmlFile:getValue(key .. "#courseWidth"),
             })
             ji = ji + 1
         end
         self.queues[name] = jobs
         self.order[name] = xmlFile:getValue(base .. "#order", qi + 1)
+        self.crewDump[name] = xmlFile:getValue(base .. "#crewDump")
         qi = qi + 1
     end
 

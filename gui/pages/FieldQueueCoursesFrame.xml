@@ -1,0 +1,112 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+
+<!--
+  Courses page: the course library (scripts/FieldQueueCourses.lua), one row per stored course.
+
+  Same layout as the saved-queues page, on purpose: a list with a detail line under it is what
+  both pages are, and a player who has learnt one has learnt the other. The profiles are still
+  this page's own (fq_courses*) rather than borrowed, so a tweak to one page cannot quietly
+  restyle the other.
+-->
+<GUI name="fieldQueueCoursesFrame">
+
+    <GuiElement profile="fq_coursesPanel" id="coursesPanel">
+        <Bitmap profile="fq_coursesFill" />
+
+        <GuiElement profile="fq_coursesInner">
+            <Text profile="fq_coursesTitle" id="coursesTitle" position="0px -24px" text="" />
+            <ThreePartBitmap profile="fq_coursesSeparator" position="0px -60px" />
+
+            <Text profile="fq_coursesLabel" position="0px -78px"  text="" id="lblCourses" />
+            <GuiElement profile="fq_coursesListBox" position="0px -102px">
+                <SmoothList id="coursesList" profile="fq_coursesList"
+                            onClick="onClickCoursesList"
+                            startClipperElementName="coursesListStart"
+                            endClipperElementName="coursesListEnd">
+                    <ListItem profile="fq_coursesListItem">
+                        <Bitmap profile="fq_coursesRowBg" name="alternating" />
+                        <Text profile="fq_coursesListItemText" name="listItemText" />
+                    </ListItem>
+                </SmoothList>
+                <Bitmap profile="fs25_secondaryMenuStartClipper" name="coursesListStart" />
+                <Bitmap profile="fs25_secondaryMenuStopClipper"  name="coursesListEnd" />
+                <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
+                    <Slider profile="fs25_listSlider" dataElementId="coursesList" />
+                </ThreePartBitmap>
+            </GuiElement>
+
+            <ThreePartBitmap profile="fq_coursesSeparator" position="0px -536px" />
+            <Text profile="fq_coursesLabel" position="0px -554px" text="" id="lblDetail" />
+            <Text profile="fq_coursesValue" position="0px -578px" text="" id="valDetail" />
+            <Text profile="fq_coursesHint"  position="0px -620px" text="" id="coursesHint" />
+        </GuiElement>
+    </GuiElement>
+
+    <GUIProfiles>
+        <Profile name="fq_coursesPanel" extends="emptyPanel" with="anchorMiddleCenter">
+            <size value="900px 760px" />
+        </Profile>
+        <Profile name="fq_coursesFill" extends="baseReference" with="anchorStretchingYStretchingX">
+            <size value="100% 100%" />
+            <imageColor value="$preset_colorGlassDark" />
+            <imageSliceId value="gui.colorPreset" />
+        </Profile>
+        <Profile name="fq_coursesInner" extends="emptyPanel" with="anchorTopLeft">
+            <position value="30px 0px" />
+            <size value="840px 760px" />
+        </Profile>
+
+        <Profile name="fq_coursesTitle" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 30px" />
+            <textSize value="20px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainLight" />
+        </Profile>
+        <Profile name="fq_coursesSeparator" extends="fs25_lineSeparatorTopHighlighted"
+                 with="anchorTopLeft">
+            <width value="840px" />
+        </Profile>
+        <Profile name="fq_coursesLabel" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 22px" />
+            <textSize value="14px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
+        </Profile>
+        <Profile name="fq_coursesValue" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 24px" />
+            <textSize value="16px" />
+            <textColor value="$preset_fs25_colorMainLight" />
+        </Profile>
+        <Profile name="fq_coursesHint" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 44px" />
+            <textSize value="13px" />
+            <textMaxNumLines value="2" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
+        </Profile>
+
+        <Profile name="fq_coursesListBox" extends="emptyPanel" with="anchorTopLeft">
+            <size value="840px 420px" />
+        </Profile>
+        <Profile name="fq_coursesList" extends="emptyPanel"
+                 with="anchorStretchingYStretchingX" />
+        <Profile name="fq_coursesListItem" extends="emptyPanel" with="anchorTopStretchingX">
+            <height value="30px" />
+        </Profile>
+        <Profile name="fq_coursesRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
+            <imageColor value="$preset_fs25_colorGrey_50" />
+            <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
+            <imageHighlightedColor value="$preset_fs25_colorMainHighlight_40" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyLight_20" />
+        </Profile>
+        <Profile name="fq_coursesListItemText" extends="fs25_textDefault"
+                 with="anchorStretchingYLeft">
+            <size value="840px 30px" />
+            <textSize value="15px" />
+            <textOffset value="12px 0px" />
+            <textColor value="$preset_fs25_colorMainLight" />
+            <textSelectedColor value="$preset_fs25_colorMainDark" />
+        </Profile>
+    </GUIProfiles>
+</GUI>

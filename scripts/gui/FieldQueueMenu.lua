@@ -37,7 +37,9 @@ end
 
 function FieldQueueMenu.setupGui()
     FieldQueueMapFrame.setupGui()
+    FieldQueueFleetFrame.setupGui()
     FieldQueueSavedFrame.setupGui()
+    FieldQueueCoursesFrame.setupGui()
     FieldQueueSettingsFrame.setupGui()
 
     g_fieldQueueMenu = FieldQueueMenu.new(nil, nil, g_messageCenter, g_i18n, g_inputBinding)
@@ -64,7 +66,9 @@ function FieldQueueMenu:initializePages()
     end
     self.pageMap:setInGameMap(baseMap)
     self.pageMap:initialize(self)
+    self.pageFleet:initialize(self)
     self.pageSaved:initialize(self)
+    self.pageCourses:initialize(self)
     self.pageSettings:initialize(self)
 end
 
@@ -75,10 +79,12 @@ function FieldQueueMenu:setupMenuPages()
     -- / settings slices, so until this all three tabs shared a help-book placeholder.
     local logo  = Utils.getFilename("uiicon.dds", FieldQueue.MOD_DIR)
     local sheet = Utils.getFilename("gui/tabicons.dds", FieldQueue.MOD_DIR)
-    local SHEET = { 256, 256 }
+    local SHEET = { 512, 256 }
     local pages = {
         { self.pageMap,      logo,  GuiUtils.getUVs({ 0,   0,   1024, 1024 }) },
+        { self.pageFleet,    sheet, GuiUtils.getUVs({ 256, 0,   128,  128 }, SHEET) },
         { self.pageSaved,    sheet, GuiUtils.getUVs({ 128, 0,   128,  128 }, SHEET) },
+        { self.pageCourses,  sheet, GuiUtils.getUVs({ 128, 128, 128,  128 }, SHEET) },
         { self.pageSettings, sheet, GuiUtils.getUVs({ 0,   128, 128,  128 }, SHEET) },
     }
     for i, def in ipairs(pages) do
@@ -120,16 +126,20 @@ end
 --------------------------------------------------------
 
 function FieldQueueMenu:onOpen()
-    FieldQueueMenu:superClass().onOpen(self)
     -- Infer the working vehicle rather than demanding one: the vehicle being driven, else the last
     -- one used here, else the only candidate if there happens to be just one. Planning on foot is
     -- the normal case for a map menu, and it should not open asking a question it can answer.
     -- Whatever it lands on is shown in the panel and can be changed by clicking a vehicle.
+    --
+    -- Decided BEFORE the base class opens: TabbedMenu:onOpen opens the restored page on the spot
+    -- (onPageChange -> onFrameOpen). Deciding afterwards -- as this did -- left the page showing the
+    -- previous opening's vehicle and its queue while Start acted on the newly chosen one: one
+    -- tractor's fields sent out on another tractor.
     local vehicle = FieldQueue:getEnteredVehicle()
     if vehicle == nil then
         local last = FieldQueueMapFrame.lastVehicle
-        -- A remembered vehicle can have been sold since; rootNode going nil is how that shows.
-        if last ~= nil and last.rootNode ~= nil then
+        -- A remembered vehicle can have been sold since.
+        if last ~= nil and last.rootNode ~= nil and not last.isDeleted then
             vehicle = last
         end
     end
@@ -138,6 +148,7 @@ function FieldQueueMenu:onOpen()
         if #candidates == 1 then vehicle = candidates[1] end
     end
     self:setCurrentVehicle(vehicle)
+    FieldQueueMenu:superClass().onOpen(self)
 end
 
 function FieldQueueMenu:onClose(element)
@@ -164,8 +175,62 @@ function FieldQueueMenu:goToMapPage()
     end
 end
 
+--------------------------------------------------------
+-- Synced state arriving while the menu is open
+--------------------------------------------------------
+
+-- Each of these is a no-op unless this menu is the screen on top and the page concerned is the
+-- one showing. They exist because on a client every change is a round trip: the page that asked
+-- for it shows the old state until the server's answer lands, and without these it kept showing
+-- it until reopened.
+
+function FieldQueueMenu:isShowing()
+    return g_gui ~= nil and g_gui.currentGuiName == FieldQueueMenu.NAME and self.currentPage ~= nil
+end
+
+function FieldQueueMenu:onQueueStateChanged(vehicle)
+    if not self:isShowing() then return end
+    local page = self.currentPage
+    -- The fleet page shows every vehicle, so any change is its business.
+    if page == self.pageFleet and page.refresh ~= nil then
+        page:refresh()
+        return
+    end
+    if vehicle ~= self.currentVehicle then return end
+    if page == self.pageMap and page.refreshPanel ~= nil then page:refreshPanel() end
+    self:updateButtonsPanel(page)
+end
+
+function FieldQueueMenu:onSavedQueuesChanged()
+    if not self:isShowing() then return end
+    if self.currentPage == self.pageSaved and self.pageSaved.refresh ~= nil then
+        self.pageSaved:refresh()
+    end
+end
+
+function FieldQueueMenu:onCoursesChanged()
+    if not self:isShowing() then return end
+    if self.currentPage == self.pageCourses and self.pageCourses.refresh ~= nil then
+        self.pageCourses:refresh()
+    elseif self.currentPage == self.pageMap and self.pageMap.refreshPanel ~= nil then
+        self.pageMap:refreshPanel()   -- the course row lists the library's variants
+    end
+end
+
+-- THE way the vehicle changes -- on opening, by a pick on the map, from the fleet page. The map
+-- page's queue is rebound right here, so the queue on screen and the vehicle Start sends out can
+-- never belong to different tractors. Within one opening the player's choice stands; the vehicle
+-- being driven only wins when the menu opens.
 function FieldQueueMenu:setCurrentVehicle(vehicle)
+    local changed = vehicle ~= self.currentVehicle
     self.currentVehicle = vehicle
+    if vehicle ~= nil then
+        -- The menu opens on this vehicle next time it is opened on foot.
+        FieldQueueMapFrame.lastVehicle = vehicle
+    end
+    if self.pageMap ~= nil and self.pageMap.onVehicleChanged ~= nil then
+        self.pageMap:onVehicleChanged(vehicle, changed)
+    end
 end
 
 function FieldQueueMenu:getCurrentVehicle()

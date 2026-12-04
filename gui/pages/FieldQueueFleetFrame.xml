@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8" standalone="no" ?>
+
+<!--
+  Fleet page: one row per vehicle that can run a queue, with what its queue is doing.
+
+  Same list-plus-detail layout as the saved-queues and courses pages, with its own profiles
+  (fq_fleet*) so the pages can be tuned apart.
+-->
+<GUI name="fieldQueueFleetFrame">
+
+    <GuiElement profile="fq_fleetPanel" id="fleetPanel">
+        <Bitmap profile="fq_fleetFill" />
+
+        <GuiElement profile="fq_fleetInner">
+            <Text profile="fq_fleetTitle" id="fleetTitle" position="0px -24px" text="" />
+            <ThreePartBitmap profile="fq_fleetSeparator" position="0px -60px" />
+
+            <Text profile="fq_fleetLabel" position="0px -78px"  text="" id="lblFleet" />
+            <GuiElement profile="fq_fleetListBox" position="0px -102px">
+                <SmoothList id="fleetList" profile="fq_fleetList"
+                            onClick="onClickFleetList" onDoubleClick="onDoubleClickFleetList"
+                            startClipperElementName="fleetListStart"
+                            endClipperElementName="fleetListEnd">
+                    <ListItem profile="fq_fleetListItem">
+                        <Bitmap profile="fq_fleetRowBg" name="alternating" />
+                        <Text profile="fq_fleetListItemText" name="listItemText" />
+                    </ListItem>
+                </SmoothList>
+                <Bitmap profile="fs25_secondaryMenuStartClipper" name="fleetListStart" />
+                <Bitmap profile="fs25_secondaryMenuStopClipper"  name="fleetListEnd" />
+                <ThreePartBitmap profile="fs25_subCategoryListSliderBox">
+                    <Slider profile="fs25_listSlider" dataElementId="fleetList" />
+                </ThreePartBitmap>
+            </GuiElement>
+
+            <ThreePartBitmap profile="fq_fleetSeparator" position="0px -536px" />
+            <Text profile="fq_fleetLabel" position="0px -554px" text="" id="lblDetail" />
+            <Text profile="fq_fleetValue" position="0px -578px" text="" id="valDetail" />
+            <Text profile="fq_fleetHint"  position="0px -630px" text="" id="fleetHint" />
+        </GuiElement>
+    </GuiElement>
+
+    <GUIProfiles>
+        <Profile name="fq_fleetPanel" extends="emptyPanel" with="anchorMiddleCenter">
+            <size value="900px 760px" />
+        </Profile>
+        <Profile name="fq_fleetFill" extends="baseReference" with="anchorStretchingYStretchingX">
+            <size value="100% 100%" />
+            <imageColor value="$preset_colorGlassDark" />
+            <imageSliceId value="gui.colorPreset" />
+        </Profile>
+        <Profile name="fq_fleetInner" extends="emptyPanel" with="anchorTopLeft">
+            <position value="30px 0px" />
+            <size value="840px 760px" />
+        </Profile>
+
+        <Profile name="fq_fleetTitle" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 30px" />
+            <textSize value="20px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainLight" />
+        </Profile>
+        <Profile name="fq_fleetSeparator" extends="fs25_lineSeparatorTopHighlighted"
+                 with="anchorTopLeft">
+            <width value="840px" />
+        </Profile>
+        <Profile name="fq_fleetLabel" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 22px" />
+            <textSize value="14px" />
+            <textBold value="true" />
+            <textUpperCase value="true" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
+        </Profile>
+        <Profile name="fq_fleetValue" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 48px" />
+            <textSize value="16px" />
+            <textMaxNumLines value="2" />
+            <textColor value="$preset_fs25_colorMainLight" />
+        </Profile>
+        <Profile name="fq_fleetHint" extends="fs25_textDefault" with="anchorTopLeft">
+            <size value="840px 44px" />
+            <textSize value="13px" />
+            <textMaxNumLines value="2" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
+        </Profile>
+
+        <Profile name="fq_fleetListBox" extends="emptyPanel" with="anchorTopLeft">
+            <size value="840px 420px" />
+        </Profile>
+        <Profile name="fq_fleetList" extends="emptyPanel"
+                 with="anchorStretchingYStretchingX" />
+        <Profile name="fq_fleetListItem" extends="emptyPanel" with="anchorTopStretchingX">
+            <height value="30px" />
+        </Profile>
+        <Profile name="fq_fleetRowBg" extends="baseReference" with="anchorStretchingYStretchingX">
+            <imageColor value="$preset_fs25_colorGrey_50" />
+            <imageSelectedColor value="$preset_fs25_colorMainHighlight" />
+            <imageHighlightedColor value="$preset_fs25_colorMainHighlight_40" />
+            <alternateBackgroundColor value="$preset_fs25_colorGreyLight_20" />
+        </Profile>
+        <Profile name="fq_fleetListItemText" extends="fs25_textDefault"
+                 with="anchorStretchingYLeft">
+            <size value="840px 30px" />
+            <textSize value="15px" />
+            <textOffset value="12px 0px" />
+            <textColor value="$preset_fs25_colorMainLight" />
+            <textSelectedColor value="$preset_fs25_colorMainDark" />
+        </Profile>
+    </GUIProfiles>
+</GUI>

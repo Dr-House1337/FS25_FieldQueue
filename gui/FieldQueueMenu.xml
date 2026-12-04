@@ -17,7 +17,9 @@
     <Paging profile="uiInGameMenuPaging" onPageChange="onPageChange" onPageUpdate="onPageUpdate"
             id="pagingElement">
         <FrameReference ref="fieldQueueMapFrame" name="fieldQueueMapFrame" id="pageMap" />
+        <FrameReference ref="fieldQueueFleetFrame" name="fieldQueueFleetFrame" id="pageFleet" />
         <FrameReference ref="fieldQueueSavedFrame" name="fieldQueueSavedFrame" id="pageSaved" />
+        <FrameReference ref="fieldQueueCoursesFrame" name="fieldQueueCoursesFrame" id="pageCourses" />
         <FrameReference ref="fieldQueueSettingsFrame" name="fieldQueueSettingsFrame" id="pageSettings" />
     </Paging>
 

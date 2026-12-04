@@ -127,7 +127,17 @@ end
 
 function FieldQueueSettingsFrame:onSettingChanged()
     if self.optVerbose ~= nil then
-        FieldQueue.DEBUG = self.optVerbose:getState() == 2
+        local wanted = self.optVerbose:getState() == 2
+        if wanted ~= FieldQueue.DEBUG then
+            -- On a client the queue logic and its logs live on the server, so the server is asked
+            -- to toggle this connection's subscription -- the same thing fqVerbose does. The local
+            -- flag flips as well, for the lines produced on this machine.
+            if g_currentMission ~= nil and not g_currentMission:getIsServer()
+                    and g_client ~= nil and FQVerboseEvent ~= nil then
+                g_client:getServerConnection():sendEvent(FQVerboseEvent.new())
+            end
+            FieldQueue.DEBUG = wanted
+        end
     end
 
     if self.optRadius ~= nil then

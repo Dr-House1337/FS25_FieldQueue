@@ -133,13 +133,60 @@ end
 
 function FQCourseSyncEvent:run(connection)
     if self.course == nil or self.fieldKey == "" then return end
-    if not g_currentMission:getIsServer() then return end
-    FieldQueueCourses:store(self.fieldKey, self.course, self.workWidth, nil, "synced")
+    if not g_currentMission:getIsServer() then
+        -- Server -> client: a body this client asked for (FQCourseRequestEvent), to look at.
+        FieldQueueCourses:attachBody(self.fieldKey, self.workWidth, self.course)
+        return
+    end
+    -- The vehicle is passed so the entry learns whether a rake made it (FieldQueueCourses:store).
+    FieldQueueCourses:store(self.fieldKey, self.course, self.workWidth, self.vehicle, "synced")
     -- Name the machine it came from, not the server, so the library still says who made it.
     local entry = FieldQueueCourses:get(self.fieldKey, self.workWidth)
     if entry ~= nil then entry.vehicleName = self.vehicleName end
     FieldQueue.vlog(string.format("[FieldQueue] Course received from a client: %s @ %.1fm",
         self.fieldKey, self.workWidth))
+end
+
+------------------------------------------------------------
+-- FQCourseRequestEvent  (client -> server)
+------------------------------------------------------------
+--
+-- "Send me the waypoints of library course X." The catalogue a client holds has none (see
+-- FQNet.writeCourseCatalog); when the client wants to LOOK at a course -- the map page's overlay
+-- -- it asks for that one, once, and the server answers on this connection with the same
+-- FQCourseSyncEvent that carries bodies the other way. Cached on the client for the session.
+FQCourseRequestEvent = {}
+FQCourseRequestEvent_mt = Class(FQCourseRequestEvent, Event)
+InitEventClass(FQCourseRequestEvent, "FQCourseRequestEvent")
+
+function FQCourseRequestEvent.emptyNew()
+    return Event.new(FQCourseRequestEvent_mt)
+end
+
+function FQCourseRequestEvent.new(vehicle, libKey)
+    local self = FQCourseRequestEvent.emptyNew()
+    self.vehicle = vehicle   -- Course:writeStream wants a vehicle; any one the client has will do
+    self.libKey  = libKey or ""
+    return self
+end
+
+function FQCourseRequestEvent:writeStream(streamId, connection)
+    NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteString(streamId, self.libKey)
+end
+
+function FQCourseRequestEvent:readStream(streamId, connection)
+    self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    self.libKey  = streamReadString(streamId)
+    self:run(connection)
+end
+
+function FQCourseRequestEvent:run(connection)
+    if not g_currentMission:getIsServer() or self.vehicle == nil or self.libKey == "" then return end
+    local entry = FieldQueueCourses.library[self.libKey]
+    if entry == nil or entry.course == nil or connection == nil then return end
+    connection:sendEvent(FQCourseSyncEvent.new(self.vehicle, entry.fieldKey, entry.workWidth,
+        entry.course, entry.vehicleName))
 end
 
 ------------------------------------------------------------
@@ -160,15 +207,17 @@ function FQStartFromJobsEvent.emptyNew()
     return Event.new(FQStartFromJobsEvent_mt)
 end
 
-function FQStartFromJobsEvent.new(vehicle, jobs)
+function FQStartFromJobsEvent.new(vehicle, jobs, keepProgress)
     local self = FQStartFromJobsEvent.emptyNew()
     self.vehicle = vehicle
     self.jobs = jobs or {}
+    self.keepProgress = keepProgress == true
     return self
 end
 
 function FQStartFromJobsEvent:writeStream(streamId, connection)
     NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteBool(streamId, self.keepProgress)
     streamWriteInt32(streamId, #self.jobs)
     for _, j in ipairs(self.jobs) do
         -- Every string guarded: a nil here aborts serialization mid-message and desyncs the
@@ -180,6 +229,7 @@ function FQStartFromJobsEvent:writeStream(streamId, connection)
         streamWriteString(streamId, j.adSecondName or "")
         streamWriteString(streamId, j.fillTypeName or "")
         streamWriteString(streamId, j.adWaitName or "")
+        streamWriteString(streamId, j.seedFruit or "")
         streamWriteString(streamId, j.fieldKey or "")
         streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
     end
@@ -187,6 +237,7 @@ end
 
 function FQStartFromJobsEvent:readStream(streamId, connection)
     self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    self.keepProgress = streamReadBool(streamId)
     local count = streamReadInt32(streamId)
     self.jobs = {}
     for _ = 1, count do
@@ -198,6 +249,7 @@ function FQStartFromJobsEvent:readStream(streamId, connection)
             adSecondName = streamReadString(streamId),
             fillTypeName = streamReadString(streamId),
             adWaitName   = streamReadString(streamId),
+            seedFruit    = streamReadString(streamId),
             fieldKey     = streamReadString(streamId),
             courseWidth  = streamReadFloat32(streamId),
         }
@@ -224,7 +276,7 @@ function FQStartFromJobsEvent:run(connection)
         end
     end
 
-    FieldQueue:startQueueFromJobs(self.vehicle, self.jobs)
+    FieldQueue:startQueueFromJobs(self.vehicle, self.jobs, self.keepProgress)
 end
 
 ------------------------------------------------------------
@@ -314,24 +366,27 @@ function FQStartQueueEvent.emptyNew()
     return self
 end
 
-function FQStartQueueEvent.new(vehicle)
+function FQStartQueueEvent.new(vehicle, fromJob)
     local self = FQStartQueueEvent.emptyNew()
     self.vehicle = vehicle
+    self.fromJob = fromJob or 0   -- 0: from where the queue stopped
     return self
 end
 
 function FQStartQueueEvent:writeStream(streamId, connection)
     NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteInt32(streamId, self.fromJob)
 end
 
 function FQStartQueueEvent:readStream(streamId, connection)
     self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    self.fromJob = streamReadInt32(streamId)
     self:run(connection)
 end
 
 function FQStartQueueEvent:run(connection)
     if self.vehicle ~= nil then
-        FieldQueue:startQueue(self.vehicle)
+        FieldQueue:startQueue(self.vehicle, self.fromJob > 0 and self.fromJob or nil)
     end
 end
 
@@ -528,53 +583,12 @@ end
 
 function FQQueueUpdateEvent:writeStream(streamId, connection)
     NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
-    local q = self.queue
-    streamWriteBool(streamId, q ~= nil)
-    if q == nil then return end
-    streamWriteInt32(streamId, #q.jobs)
-    for _, job in ipairs(q.jobs) do
-        streamWriteString(streamId, job.adTargetName or "")   -- nil would abort MP serialization
-        streamWriteString(streamId, job.cpCourseName or "")
-        streamWriteBool(streamId,   job.reverseOnField == true)
-        streamWriteString(streamId, job.adReturnName or "")
-        streamWriteUInt8(streamId,  job.adMode or 1)
-        streamWriteString(streamId, job.adSecondName or "")
-        streamWriteString(streamId, job.fillTypeName or "")
-        streamWriteString(streamId, job.adWaitName or "")
-    end
-    streamWriteInt32(streamId, q.currentJobIndex)
-    streamWriteBool(streamId,  q.isRunning)
-    streamWriteUInt8(streamId, STATE_TO_INT[q.state] or 0)
+    FQNet.writeQueue(streamId, self.queue)
 end
 
 function FQQueueUpdateEvent:readStream(streamId, connection)
     self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
-    local hasQueue = streamReadBool(streamId)
-    if not hasQueue then
-        self.queue = nil
-        self:run(connection)
-        return
-    end
-    local jobCount = streamReadInt32(streamId)
-    local jobs = {}
-    for _ = 1, jobCount do
-        table.insert(jobs, {
-            adTargetName   = streamReadString(streamId),
-            cpCourseName   = streamReadString(streamId),
-            reverseOnField = streamReadBool(streamId),
-            adReturnName   = streamReadString(streamId),
-            adMode         = streamReadUInt8(streamId),
-            adSecondName   = streamReadString(streamId),
-            fillTypeName   = streamReadString(streamId),
-            adWaitName     = streamReadString(streamId),
-        })
-    end
-    self.queue = {
-        jobs            = jobs,
-        currentJobIndex = streamReadInt32(streamId),
-        isRunning       = streamReadBool(streamId),
-        state           = FieldQueue.STATE[INT_TO_STATE[streamReadUInt8(streamId)]] or FieldQueue.STATE.IDLE,
-    }
+    self.queue   = FQNet.readQueue(streamId)
     self:run(connection)
 end
 
@@ -583,6 +597,7 @@ function FQQueueUpdateEvent:run(connection)
     if g_currentMission:getIsServer() then return end
     local prev = FieldQueue.queues[self.vehicle]
     FieldQueue.queues[self.vehicle] = self.queue
+    FieldQueue:notifyMenuQueueChanged(self.vehicle)
     if self.queue ~= nil
         and self.queue.state == FieldQueue.STATE.FINISHED
         and (prev == nil or prev.isRunning) then
@@ -590,18 +605,6 @@ function FQQueueUpdateEvent:run(connection)
             FSBaseMission.INGAME_NOTIFICATION_OK,
             string.format("[FieldQueue] %s: %s", self.vehicle:getFullName() or "vehicle", g_i18n:getText("fq_notifAllJobsDone"))
         )
-    end
-    local frame = FieldQueuePDAFrame.instance
-    if frame ~= nil and FieldQueue:getEnteredVehicle() == self.vehicle then
-        if frame._reorderSel ~= nil then
-            -- This sync is just the server confirming OUR own reorder. The client already shows the
-            -- right order and selection (applied optimistically in moveJob/moveSelectedJob), so skip
-            -- the re-render: doing reloadData here briefly flashes the selection to the top before it
-            -- settles back. A reorder never changes the job contents, only their order, so nothing is lost.
-            frame._reorderSel = nil
-        else
-            frame:refreshJobList()
-        end
     end
 end
 
@@ -644,10 +647,6 @@ function FQSavedQueuesUpdateEvent:run(connection)
     FieldQueue.savedQueues = {}
     for _, name in ipairs(self.names) do
         FieldQueue.savedQueues[name] = true
-    end
-    local frame = FieldQueuePDAFrame.instance
-    if frame ~= nil then
-        frame:refreshSavedQueueList()
     end
 end
 
@@ -912,6 +911,450 @@ function FQNotifyEvent:run(connection)
 end
 
 ------------------------------------------------------------
+-- FQNet -- shared stream helpers
+------------------------------------------------------------
+-- One writer and one reader per structure, used by the change events AND the join-time sync, so
+-- the two cannot drift apart. A field added to one and forgotten in the other is how a client that
+-- was there from the start sees something a client that joined later does not -- and that is the
+-- class of bug no single-machine test finds.
+FQNet = {}
+
+local function optString(s)
+    if s == nil or s == "" then return nil end
+    return s
+end
+
+-- A vehicle's queue: jobs plus progress. `resumable` travels too: without it a client that pressed
+-- Stop saw "Start queue" (rebuild from job 1) where the host saw "Continue (2/3)".
+function FQNet.writeQueue(streamId, q)
+    streamWriteBool(streamId, q ~= nil)
+    if q == nil then return end
+    streamWriteInt32(streamId, #q.jobs)
+    for _, job in ipairs(q.jobs) do
+        streamWriteString(streamId, job.adTargetName or "")   -- nil would abort MP serialization
+        streamWriteString(streamId, job.cpCourseName or "")
+        streamWriteBool(streamId,   job.reverseOnField == true)
+        streamWriteString(streamId, job.adReturnName or "")
+        streamWriteUInt8(streamId,  job.adMode or 1)
+        streamWriteString(streamId, job.adSecondName or "")
+        streamWriteString(streamId, job.fillTypeName or "")
+        streamWriteString(streamId, job.adWaitName or "")
+        streamWriteString(streamId, job.seedFruit or "")
+        -- So a client's map page can show the queue back (see FieldQueue.draftFromJobs).
+        streamWriteString(streamId, job.fieldKey or "")
+        streamWriteFloat32(streamId, type(job.courseWidth) == "number" and job.courseWidth or 0)
+    end
+    streamWriteInt32(streamId, q.currentJobIndex or 1)
+    streamWriteBool(streamId,  q.isRunning == true)
+    streamWriteBool(streamId,  q.resumable == true)
+    streamWriteUInt8(streamId, STATE_TO_INT[q.state] or 0)
+    streamWriteString(streamId, q.lastError or "")
+    -- A harvester's unloader crew: shown and edited in the menu.
+    local crew = q.crew
+    FQNet.writeCrew(streamId, crew ~= nil and crew.dumpName or nil,
+        crew ~= nil and FieldQueue:crewVehicles(q) or {})
+end
+
+function FQNet.readQueue(streamId)
+    if not streamReadBool(streamId) then return nil end
+    local jobCount = streamReadInt32(streamId)
+    local jobs = {}
+    for _ = 1, jobCount do
+        local job = {
+            adTargetName   = streamReadString(streamId),
+            cpCourseName   = streamReadString(streamId),
+            reverseOnField = streamReadBool(streamId),
+            adReturnName   = streamReadString(streamId),
+            adMode         = streamReadUInt8(streamId),
+            adSecondName   = streamReadString(streamId),
+            fillTypeName   = streamReadString(streamId),
+            adWaitName     = streamReadString(streamId),
+            seedFruit      = streamReadString(streamId),
+            fieldKey       = streamReadString(streamId),
+            courseWidth    = streamReadFloat32(streamId),
+        }
+        if job.fieldKey == "" then job.fieldKey = nil end
+        if job.courseWidth == 0 then job.courseWidth = nil end
+        table.insert(jobs, job)
+    end
+    local q = {
+        jobs            = jobs,
+        currentJobIndex = streamReadInt32(streamId),
+        isRunning       = streamReadBool(streamId),
+        resumable       = streamReadBool(streamId),
+        state           = FieldQueue.STATE[INT_TO_STATE[streamReadUInt8(streamId)]] or FieldQueue.STATE.IDLE,
+        lastError       = optString(streamReadString(streamId)),
+    }
+    local crewDump, crewIds = FQNet.readCrew(streamId)
+    if crewDump ~= nil or #crewIds > 0 then
+        q.crew = { dumpName = crewDump, objectIds = crewIds }   -- resolved on use
+    end
+    return q
+end
+
+-- A crew: its dump and its vehicles as network object ids. Read back as ids; at join the unloaders
+-- may not exist on the client yet, so they are looked up on use (FieldQueue:crewVehicles).
+function FQNet.writeCrew(streamId, dumpName, vehicles)
+    streamWriteString(streamId, dumpName or "")
+    local n = math.min(#(vehicles or {}), 255)
+    streamWriteUInt8(streamId, n)
+    for i = 1, n do
+        NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(vehicles[i]))
+    end
+end
+
+function FQNet.readCrew(streamId)
+    local dumpName = optString(streamReadString(streamId))
+    local n = streamReadUInt8(streamId)
+    local ids = {}
+    for _ = 1, n do table.insert(ids, NetworkUtil.readNodeObjectId(streamId)) end
+    return dumpName, ids
+end
+
+-- One saved queue's jobs. The saved form (see FieldQueueSaved) carries no vehicle and no course
+-- name, only what to do.
+function FQNet.writeSavedJobs(streamId, jobs)
+    streamWriteInt32(streamId, #jobs)
+    for _, j in ipairs(jobs) do
+        streamWriteString(streamId, j.fieldKey or "")
+        streamWriteUInt8(streamId,  j.adMode or 1)
+        streamWriteString(streamId, j.adTargetName or "")
+        streamWriteString(streamId, j.adSecondName or "")
+        streamWriteString(streamId, j.fillTypeName or "")
+        streamWriteString(streamId, j.adWaitName or "")
+        streamWriteString(streamId, j.adReturnName or "")
+        streamWriteString(streamId, j.seedFruit or "")
+        streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
+    end
+end
+
+function FQNet.readSavedJobs(streamId)
+    local n = streamReadInt32(streamId)
+    local jobs = {}
+    for _ = 1, n do
+        local j = {
+            fieldKey     = optString(streamReadString(streamId)),
+            adMode       = streamReadUInt8(streamId),
+            adTargetName = optString(streamReadString(streamId)),
+            adSecondName = optString(streamReadString(streamId)),
+            fillTypeName = optString(streamReadString(streamId)),
+            adWaitName   = optString(streamReadString(streamId)),
+            adReturnName = optString(streamReadString(streamId)),
+            seedFruit    = optString(streamReadString(streamId)),
+            courseWidth  = streamReadFloat32(streamId),
+        }
+        if j.courseWidth == 0 then j.courseWidth = nil end
+        table.insert(jobs, j)
+    end
+    return jobs
+end
+
+-- The whole saved-queue list in the player's order. Small (names and field keys), so a full
+-- resend on every change is simpler than deltas and cannot get out of step.
+function FQNet.writeSavedQueues(streamId)
+    local names = FieldQueueSaved:names()
+    streamWriteInt32(streamId, #names)
+    for i, name in ipairs(names) do
+        streamWriteString(streamId, name)
+        streamWriteInt32(streamId, FieldQueueSaved.order[name] or i)
+        streamWriteString(streamId, FieldQueueSaved.crewDump ~= nil and FieldQueueSaved.crewDump[name] or "")
+        FQNet.writeSavedJobs(streamId, FieldQueueSaved:get(name) or {})
+    end
+end
+
+-- Returns queues (name -> jobs), order (name -> position) and the unloader dumps (name -> dump).
+function FQNet.readSavedQueues(streamId)
+    local n = streamReadInt32(streamId)
+    local queues, order, dumps = {}, {}, {}
+    for _ = 1, n do
+        local name = streamReadString(streamId)
+        order[name]  = streamReadInt32(streamId)
+        dumps[name]  = optString(streamReadString(streamId))
+        queues[name] = FQNet.readSavedJobs(streamId)
+    end
+    return queues, order, dumps
+end
+
+-- The course catalogue: every library entry WITHOUT its waypoints. A client needs to know what the
+-- server holds -- to offer stored variants, to skip generating what exists, to list and delete on
+-- the courses page -- but never drives a course itself: Courseplay runs on the server, which has
+-- the bodies. The waypoints are nearly all of a course's bytes, and this leaves them out; a
+-- client that wants to see one asks for that one (FQCourseRequestEvent).
+function FQNet.writeCourseCatalog(streamId)
+    local keys = {}
+    for key, _ in pairs(FieldQueueCourses.library) do table.insert(keys, key) end
+    streamWriteInt32(streamId, #keys)
+    for _, key in ipairs(keys) do
+        local e = FieldQueueCourses.library[key]
+        streamWriteString(streamId, key)
+        streamWriteString(streamId, e.fieldKey or "")
+        streamWriteFloat32(streamId, e.workWidth or 0)
+        streamWriteString(streamId, e.vehicleName or "?")
+        streamWriteString(streamId, e.origin or "generated")
+        streamWriteInt32(streamId, e.savedDay or 0)
+        streamWriteInt32(streamId, e.waypoints or 0)
+        streamWriteBool(streamId, e.windrower == true)
+    end
+end
+
+function FQNet.readCourseCatalog(streamId)
+    local n = streamReadInt32(streamId)
+    local out = {}
+    for _ = 1, n do
+        table.insert(out, {
+            libKey      = streamReadString(streamId),
+            fieldKey    = streamReadString(streamId),
+            workWidth   = streamReadFloat32(streamId),
+            vehicleName = streamReadString(streamId),
+            origin      = streamReadString(streamId),
+            savedDay    = streamReadInt32(streamId),
+            waypoints   = streamReadInt32(streamId),
+            windrower   = streamReadBool(streamId),
+        })
+    end
+    return out
+end
+
+------------------------------------------------------------
+-- FQSavedQueuesSyncEvent  (server -> all clients)
+-- The server owns the saved-queue list: it is the one copy that is written to disk. After any
+-- change it sends the whole list; a joining client gets it through FieldQueueSync.
+------------------------------------------------------------
+FQSavedQueuesSyncEvent = {}
+FQSavedQueuesSyncEvent_mt = Class(FQSavedQueuesSyncEvent, Event)
+InitEventClass(FQSavedQueuesSyncEvent, "FQSavedQueuesSyncEvent")
+
+function FQSavedQueuesSyncEvent.emptyNew()
+    return Event.new(FQSavedQueuesSyncEvent_mt)
+end
+
+function FQSavedQueuesSyncEvent.new()
+    return FQSavedQueuesSyncEvent.emptyNew()
+end
+
+function FQSavedQueuesSyncEvent:writeStream(streamId, connection)
+    FQNet.writeSavedQueues(streamId)
+end
+
+function FQSavedQueuesSyncEvent:readStream(streamId, connection)
+    self.queues, self.order, self.dumps = FQNet.readSavedQueues(streamId)
+    self:run(connection)
+end
+
+function FQSavedQueuesSyncEvent:run(connection)
+    if g_currentMission:getIsServer() then return end
+    FieldQueueSaved:applySync(self.queues, self.order, self.dumps)
+end
+
+------------------------------------------------------------
+-- FQSavedQueueOpEvent  (client -> server)
+-- One change to the saved-queue list. The server applies it through the same FieldQueueSaved
+-- methods the host uses, and those broadcast the resulting list.
+------------------------------------------------------------
+FQSavedQueueOpEvent = {}
+FQSavedQueueOpEvent_mt = Class(FQSavedQueueOpEvent, Event)
+InitEventClass(FQSavedQueueOpEvent, "FQSavedQueueOpEvent")
+
+FQSavedQueueOpEvent.OP = { set = 0, delete = 1, move = 2 }
+local OP_NAMES = { [0] = "set", [1] = "delete", [2] = "move" }
+
+function FQSavedQueueOpEvent.emptyNew()
+    return Event.new(FQSavedQueueOpEvent_mt)
+end
+
+function FQSavedQueueOpEvent.new(op, name, jobs, delta, crewDump)
+    local self = FQSavedQueueOpEvent.emptyNew()
+    self.op       = op
+    self.name     = name or ""
+    self.jobs     = jobs or {}
+    self.delta    = delta or 0
+    self.crewDump = crewDump or ""
+    return self
+end
+
+function FQSavedQueueOpEvent:writeStream(streamId, connection)
+    streamWriteUInt8(streamId, FQSavedQueueOpEvent.OP[self.op] or 0)
+    streamWriteString(streamId, self.name)
+    if self.op == "set" then
+        FQNet.writeSavedJobs(streamId, self.jobs)
+        streamWriteString(streamId, self.crewDump)
+    end
+    if self.op == "move" then streamWriteInt32(streamId, self.delta) end
+end
+
+function FQSavedQueueOpEvent:readStream(streamId, connection)
+    self.op   = OP_NAMES[streamReadUInt8(streamId)] or "set"
+    self.name = streamReadString(streamId)
+    if self.op == "set" then
+        self.jobs     = FQNet.readSavedJobs(streamId)
+        self.crewDump = optString(streamReadString(streamId))
+    end
+    if self.op == "move" then self.delta = streamReadInt32(streamId) end
+    self:run(connection)
+end
+
+function FQSavedQueueOpEvent:run(connection)
+    if not g_currentMission:getIsServer() then return end
+    if self.name == "" then return end
+    if self.op == "set" then
+        FieldQueueSaved:save(self.name, self.jobs, self.crewDump)
+    elseif self.op == "delete" then
+        FieldQueueSaved:delete(self.name)
+    elseif self.op == "move" then
+        FieldQueueSaved:move(self.name, self.delta)
+    end
+end
+
+------------------------------------------------------------
+-- FQCourseCatalogEvent  (server -> all clients)
+-- The library's catalogue (no waypoints), after any change on the server.
+------------------------------------------------------------
+FQCourseCatalogEvent = {}
+FQCourseCatalogEvent_mt = Class(FQCourseCatalogEvent, Event)
+InitEventClass(FQCourseCatalogEvent, "FQCourseCatalogEvent")
+
+function FQCourseCatalogEvent.emptyNew()
+    return Event.new(FQCourseCatalogEvent_mt)
+end
+
+function FQCourseCatalogEvent.new()
+    return FQCourseCatalogEvent.emptyNew()
+end
+
+function FQCourseCatalogEvent:writeStream(streamId, connection)
+    FQNet.writeCourseCatalog(streamId)
+end
+
+function FQCourseCatalogEvent:readStream(streamId, connection)
+    self.entries = FQNet.readCourseCatalog(streamId)
+    self:run(connection)
+end
+
+function FQCourseCatalogEvent:run(connection)
+    if g_currentMission:getIsServer() then return end
+    FieldQueueCourses:applyCatalog(self.entries)
+end
+
+------------------------------------------------------------
+-- FQCourseDeleteEvent  (client -> server)
+-- A client removed a library entry (courses page, or "regenerate" on the map page). The server
+-- drops it and its published copy, and the catalogue broadcast follows from remove().
+------------------------------------------------------------
+FQCourseDeleteEvent = {}
+FQCourseDeleteEvent_mt = Class(FQCourseDeleteEvent, Event)
+InitEventClass(FQCourseDeleteEvent, "FQCourseDeleteEvent")
+
+function FQCourseDeleteEvent.emptyNew()
+    return Event.new(FQCourseDeleteEvent_mt)
+end
+
+function FQCourseDeleteEvent.new(libKey)
+    local self = FQCourseDeleteEvent.emptyNew()
+    self.libKey = libKey or ""
+    return self
+end
+
+function FQCourseDeleteEvent:writeStream(streamId, connection)
+    streamWriteString(streamId, self.libKey)
+end
+
+function FQCourseDeleteEvent:readStream(streamId, connection)
+    self.libKey = streamReadString(streamId)
+    self:run(connection)
+end
+
+function FQCourseDeleteEvent:run(connection)
+    if not g_currentMission:getIsServer() or self.libKey == "" then return end
+    FieldQueueCourses:remove(self.libKey)
+    if FieldQueue.courses ~= nil then FieldQueue.courses[self.libKey] = nil end
+end
+
+------------------------------------------------------------
+-- FQLoadLibraryCourseEvent  (client -> server)
+-- "Put library course X on vehicle Y." The server has the body and Courseplay syncs the
+-- assignment back to every client; the requester gets a one-line result (FQNotifyEvent).
+------------------------------------------------------------
+FQLoadLibraryCourseEvent = {}
+FQLoadLibraryCourseEvent_mt = Class(FQLoadLibraryCourseEvent, Event)
+InitEventClass(FQLoadLibraryCourseEvent, "FQLoadLibraryCourseEvent")
+
+function FQLoadLibraryCourseEvent.emptyNew()
+    return Event.new(FQLoadLibraryCourseEvent_mt)
+end
+
+function FQLoadLibraryCourseEvent.new(vehicle, libKey)
+    local self = FQLoadLibraryCourseEvent.emptyNew()
+    self.vehicle = vehicle
+    self.libKey  = libKey or ""
+    return self
+end
+
+function FQLoadLibraryCourseEvent:writeStream(streamId, connection)
+    NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.vehicle))
+    streamWriteString(streamId, self.libKey)
+end
+
+function FQLoadLibraryCourseEvent:readStream(streamId, connection)
+    self.vehicle = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    self.libKey  = streamReadString(streamId)
+    self:run(connection)
+end
+
+function FQLoadLibraryCourseEvent:run(connection)
+    if not g_currentMission:getIsServer() or self.vehicle == nil or self.libKey == "" then return end
+    local ok, err = FieldQueueCourses:loadIntoVehicle(self.libKey, self.vehicle)
+    if connection ~= nil and FQNotifyEvent ~= nil then
+        local text = ok
+            and string.format(g_i18n:getText("fq_coursesLoadedNotify"), self.libKey,
+                self.vehicle.getName ~= nil and self.vehicle:getName() or "vehicle")
+            or string.format(g_i18n:getText("fq_coursesLoadFailed"), tostring(err))
+        connection:sendEvent(FQNotifyEvent.new(text))
+    end
+end
+
+------------------------------------------------------------
+-- FQSetCrewEvent  (client -> server)
+-- A harvester's unloader crew changed in the menu (FieldQueue:setCrew).
+------------------------------------------------------------
+FQSetCrewEvent = {}
+FQSetCrewEvent_mt = Class(FQSetCrewEvent, Event)
+InitEventClass(FQSetCrewEvent, "FQSetCrewEvent")
+
+function FQSetCrewEvent.emptyNew()
+    return Event.new(FQSetCrewEvent_mt)
+end
+
+function FQSetCrewEvent.new(harvester, dumpName, vehicles)
+    local self = FQSetCrewEvent.emptyNew()
+    self.harvester = harvester
+    self.dumpName  = dumpName
+    self.vehicles  = vehicles or {}
+    return self
+end
+
+function FQSetCrewEvent:writeStream(streamId, connection)
+    NetworkUtil.writeNodeObjectId(streamId, NetworkUtil.getObjectId(self.harvester))
+    FQNet.writeCrew(streamId, self.dumpName, self.vehicles)
+end
+
+function FQSetCrewEvent:readStream(streamId, connection)
+    self.harvester = NetworkUtil.getObject(NetworkUtil.readNodeObjectId(streamId))
+    local ids
+    self.dumpName, ids = FQNet.readCrew(streamId)
+    self.vehicles = {}
+    for _, id in ipairs(ids) do
+        local v = NetworkUtil.getObject(id)
+        if v ~= nil then table.insert(self.vehicles, v) end
+    end
+    self:run(connection)
+end
+
+function FQSetCrewEvent:run(connection)
+    if not g_currentMission:getIsServer() or self.harvester == nil then return end
+    FieldQueue:setCrew(self.harvester, self.dumpName, self.vehicles)
+end
+
+------------------------------------------------------------
 -- FieldQueueSync  (Object-based initial sync)
 -- GIANTS calls writeStream on the server for every client that
 -- connects; readStream fires on that client automatically.
@@ -949,6 +1392,10 @@ function FieldQueueSync:writeStream(streamId, connection)
     for _, name in ipairs(names) do
         streamWriteString(streamId, name)
     end
+    -- The map menu's two global stores. Change events only reach clients present at the change;
+    -- this is how a client that joins later gets the same picture.
+    FQNet.writeSavedQueues(streamId)
+    FQNet.writeCourseCatalog(streamId)
     FieldQueue.vlog(string.format("[FieldQueue] FieldQueueSync:writeStream: %d markers, %d queues", #markerList, #names))
     FieldQueueSync:superClass().writeStream(self, streamId, connection)
 end
@@ -968,13 +1415,10 @@ function FieldQueueSync:readStream(streamId, connection)
             local name = streamReadString(streamId)
             FieldQueue.savedQueues[name] = true
         end
+        local savedQueues, savedOrder, savedDumps = FQNet.readSavedQueues(streamId)
+        FieldQueueSaved:applySync(savedQueues, savedOrder, savedDumps)
+        FieldQueueCourses:applyCatalog(FQNet.readCourseCatalog(streamId))
         FieldQueue.vlog(string.format("[FieldQueue] FieldQueueSync:readStream: %d markers, %d queues", markerCount, nameCount))
-        local frame = FieldQueuePDAFrame.instance
-        if frame ~= nil then
-            frame:buildAdGroupList()
-            frame:applyAdGroupFilter()
-            frame:refreshSavedQueueList()
-        end
         FieldQueueSync:superClass().readStream(self, streamId, connection)
     end
 end

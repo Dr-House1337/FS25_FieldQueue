@@ -60,7 +60,7 @@
             <textSize value="20px" />
             <textBold value="true" />
             <textUpperCase value="true" />
-            <textColor value="$preset_fs25_colorMainHighlight" />
+            <textColor value="$preset_fs25_colorMainLight" />
         </Profile>
         <Profile name="fq_setSeparator" extends="fs25_lineSeparatorTopHighlighted"
                  with="anchorTopLeft">
@@ -83,7 +83,7 @@
         <Profile name="fq_setHint" extends="fs25_textDefault" with="anchorTopLeft">
             <size value="840px 22px" />
             <textSize value="13px" />
-            <textColor value="$preset_colorWhite_50" />
+            <textColor value="$preset_fs25_colorMainLight_80" />
         </Profile>
     </GUIProfiles>
 </GUI>
