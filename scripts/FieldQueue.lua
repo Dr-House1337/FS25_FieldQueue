@@ -274,6 +274,17 @@ function FieldQueue.getAdEnvForFields(vehicle)
     return getAdEnv(vehicle)
 end
 
+-- Put a vehicle into the game's update loop after AutoDrive was started on it. One nobody sits in
+-- is not updated (Vehicle.isActive stays false, although getIsActive() says true), so AutoDrive's
+-- onUpdate never runs: the leg reports active, the motor never starts and the tractor stands where
+-- it is. AutoDrive raises it itself only once its implements are folded -- which needs that very
+-- update. Found on a dedicated server with nobody connected (2026-12-04); it hits any
+-- start of a vehicle nobody is in: one picked on the map, or Continue after a server restart. Once
+-- it drives, AutoDrive being active keeps it in the loop.
+function FieldQueue.wakeVehicle(vehicle)
+    if vehicle ~= nil and vehicle.raiseActive ~= nil then vehicle:raiseActive() end
+end
+
 -- Drive to a destination marker, leaving the current field via AutoDrive's ExitFieldTask so the
 -- vehicle uses the field's designated exit (honoring the player's AD "exitField" setting:
 -- start / behind-start / closest) instead of cutting to the geometrically nearest waypoint.
@@ -356,6 +367,7 @@ local function startExitAndDriveLeg(vehicle, prevFieldName, destMarkerName, newS
         vehicle.ad.taskModule:addTask(env.DriveToDestinationTask:new(vehicle, secondWp))
     end
     vehicle.ad.taskModule:addTask(env.StopAndDisableADTask:new(vehicle))
+    FieldQueue.wakeVehicle(vehicle)
 
     dbg("%s verlässt Feld '%s' via AD-Feldausfahrt → '%s'%s",
         vehicle:getFullName() or "vehicle", prevFieldName, destMarkerName,
@@ -829,8 +841,8 @@ end
 --
 -- "Continue" is Courseplay's start-at-the-last-waypoint job. It starts at the waypoint Courseplay
 -- remembered when it stopped; with nothing remembered it silently starts at the FIRST waypoint,
--- the whole field again. That memory is Courseplay's and is trusted, not overridden: on the user's
--- server it held across every lime trip (log of 2026-11-23, five of five -- each time Courseplay's
+-- the whole field again. That memory is Courseplay's and is trusted, not overridden: on a
+-- dedicated server it held across every lime trip (log of 2026-11-23, five of five -- each time Courseplay's
 -- remaining time was shorter after the trip than before). A suspected "starts from the beginning
 -- after fetching lime" turned out to be the empty server running at 5 loops per second (see
 -- installServerRateGuard). The line printed here says where it will start, so a log shows at once
@@ -854,7 +866,7 @@ end
 -- aiSystem:stopJob(job, message) straight from the event -- the server-side vehicle's
 -- stopCurrentAIJob is never called. Hooked there (as it was), such a stop went unnoticed, CP was
 -- simply gone, and the queue reported "Courseplay stopped - queue aborted" and could not be
--- continued. Seen on the user's server 2026-10-25: three stops by hand, three "errors".
+-- continued. Seen on a dedicated server 2026-10-25: three stops by hand, three "errors".
 --
 -- Logs why the job ended (the game only shows it as a notification to whoever is connected), and
 -- treats a stop by a player as a stop of the queue: before the job ends, so CP's onCpFinished
@@ -1483,6 +1495,7 @@ function FieldQueue:processNextJob(vehicle)
             vehicle.ad.stateModule:setSecondMarkerByName(job.adSecondName)
         end
         vehicle.ad.stateModule:getCurrentMode():start()
+        FieldQueue.wakeVehicle(vehicle)
     elseif (job.adMode or 1) == 5 and hasSecondMarker then
         -- Combine unloader: find its harvester and go once it may (see the combine-unloader block).
         self:ulStart(vehicle, queue, job)
@@ -1512,6 +1525,7 @@ function FieldQueue:processNextJob(vehicle)
         end
         vehicle.ad.stateModule:setFillType(fillTypeIndex)
         vehicle.ad.stateModule:getCurrentMode():start()
+        FieldQueue.wakeVehicle(vehicle)
     else
         -- AD_DRIVING: drive to field, FieldQueue starts CP on arrival. When hopping from a
         -- previous field, leave it via AD's field-exit pathfinder (honors the player's
@@ -1531,6 +1545,7 @@ function FieldQueue:processNextJob(vehicle)
             vehicle.ad.stateModule:setMode(1)  -- MODE_DRIVETO
             vehicle.ad.stateModule:setFirstMarkerByName(job.adTargetName)
             vehicle.ad.stateModule:getCurrentMode():start()
+            FieldQueue.wakeVehicle(vehicle)
         end
     end
     self:broadcastQueueState(vehicle)
@@ -1550,6 +1565,7 @@ local function startAdLeg(vehicle, markerName, newState, queue)
     vehicle.ad.stateModule:setMode(1)
     vehicle.ad.stateModule:setFirstMarkerByName(markerName)
     vehicle.ad.stateModule:getCurrentMode():start()
+    FieldQueue.wakeVehicle(vehicle)
     FieldQueue:broadcastQueueState(vehicle)
 end
 
@@ -1570,6 +1586,7 @@ local function startFinalUnload(vehicle, queue, job)
     vehicle.ad.stateModule:setMode(3)  -- MODE_DELIVERTO: drive to one marker and unload
     vehicle.ad.stateModule:setFirstMarkerByName(job.adSecondName)
     vehicle.ad.stateModule:getCurrentMode():start()
+    FieldQueue.wakeVehicle(vehicle)
     FieldQueue:broadcastQueueState(vehicle)
 end
 
@@ -2114,6 +2131,7 @@ function FieldQueue:ulServe(vehicle, queue)
             vehicle.ad.stateModule:setSecondMarkerByName(job.adSecondName)
         end
         vehicle.ad.stateModule:getCurrentMode():start()
+        FieldQueue.wakeVehicle(vehicle)
     end
     print(string.format("[FieldQueue] %s: unloading %s on '%s' (dump '%s')",
         vehicle:getFullName() or "vehicle",
@@ -2621,6 +2639,7 @@ function FieldQueue:startSupplier(vehicle, queue, job)
             if ftIdx ~= nil then vehicle.ad.stateModule:setFillType(ftIdx) end
         end
         vehicle.ad.stateModule:getCurrentMode():start()
+        FieldQueue.wakeVehicle(vehicle)
     end
     FieldQueue.vlog(string.format("[FieldQueue][SUP] %s RUN -> source '%s' -> field '%s'",
         vehicle:getFullName() or "vehicle", tostring(job.adSecondName), tostring(job.adTargetName)))
@@ -3355,13 +3374,13 @@ end
 -- A dedicated server with no player connected runs 5 update loops per second instead of about 58.
 -- That is the game's own doing, not the hoster's: its DedicatedServer class has :lowerFramerate()
 -- and :raiseFramerate() (MIN_FRAME_LIMIT = 5, MAX_FRAME_LIMIT = 60) and calls both right after the
--- map is loaded, ending on "lower" -- whether or not "pause if empty" is set. On the user's server
+-- map is loaded, ending on "lower" -- whether or not "pause if empty" is set. On a hosted server
 -- the rate follows players joining and leaving; that this also goes through those two calls is
 -- likely but was not observed.
 --
 -- At 5 loops per second Courseplay and AutoDrive keep running, but 4 to 5 times slower, and a
 -- spreader empties by time and not by distance, so it wastes its load and has to refill far more
--- often. On the user's server (2026-11-23) a four-field lime queue took 6 h 52 min instead of
+-- often. On a hosted server (2026-11-23) a four-field lime queue took 6 h 52 min instead of
 -- about 2 h, which looked like fields being worked twice. Measured on a local dedicated server
 -- (2026-11-24): empty 5.0 loops/s; after raiseFramerate() called from a mod 57.8 loops/s.
 --

@@ -254,7 +254,7 @@ end
 function FieldQueueSpec.registerOverwrittenFunctions(vehicleType)
 end
 
--- Diagnostic (2026-10-25, the user's server): after a field change Courseplay drove the Krone Swadro
+-- Diagnostic (2026-10-25, a dedicated server): after a field change Courseplay drove the Krone Swadro
 -- over the next field with its rotors standing still - the rake had not been turned on - and
 -- nothing in the server log said why. While CP works, every implement the AI has to turn on is
 -- checked every few seconds; one that is in a work line and has stayed off for
