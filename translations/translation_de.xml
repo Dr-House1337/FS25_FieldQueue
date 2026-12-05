@@ -189,6 +189,9 @@
         <text name="fq_mapCpGone" text="Diesen Courseplay-Kurs gibt es nicht mehr - bitte einen anderen wählen"/>
         <text name="fq_mapCpMissing" text="Courseplay-Kurs '%s' nicht gefunden - für dieses Feld einen anderen wählen"/>
         <text name="fq_mapCpUnreadable" text="Courseplay-Kurs '%s' konnte nicht gelesen werden"/>
+        <text name="fq_mapMergedWith" text="%s (mit %s)"/>
+        <text name="fq_mapMergedSkipped" text="Übersprungen, mit einem Feld in der Liste zusammengelegt: %s"/>
+        <text name="fq_mapMergedInQueue" text="Feld %s ist mit Feld %s zusammengelegt, das schon in der Liste steht"/>
         <text name="fq_savedCpMissing" text="%d Courseplay-Kurs(e) nicht gefunden, es wird der Standardkurs genommen"/>
         <text name="fq_cpExportField" text="Feld %s"/>
         <text name="fq_cpServerSuffix" text="(Server)"/>

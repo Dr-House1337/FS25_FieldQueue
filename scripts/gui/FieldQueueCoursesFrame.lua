@@ -188,7 +188,15 @@ local function fieldLabel(entry)
     if entry.fieldKey == nil then return i18n("fq_coursesNoField", "no field") end
     local f = FieldQueueFields:getField(entry.fieldKey, nil)
     if f == nil then return tostring(entry.fieldKey) end
-    return string.format("%s %s", f.kind == "custom" and "Custom" or "Field", tostring(f.name))
+    -- A course over merged fields names all of them: "Field 12+13".
+    local name = tostring(f.name)
+    for _, k in ipairs(entry.covers or {}) do
+        if k ~= entry.fieldKey then
+            local other = FieldQueueFields:getField(k, nil)
+            name = name .. "+" .. (other ~= nil and tostring(other.name) or tostring(k))
+        end
+    end
+    return string.format("%s %s", f.kind == "custom" and "Custom" or "Field", name)
 end
 
 -- What the list calls an entry: a Courseplay course by its folder and name, ours by its field.

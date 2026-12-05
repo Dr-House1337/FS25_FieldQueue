@@ -189,6 +189,9 @@
         <text name="fq_mapCpGone" text="That Courseplay course is gone - pick another"/>
         <text name="fq_mapCpMissing" text="Courseplay course '%s' not found - choose another for that field"/>
         <text name="fq_mapCpUnreadable" text="Courseplay course '%s' could not be read"/>
+        <text name="fq_mapMergedWith" text="%s (with %s)"/>
+        <text name="fq_mapMergedSkipped" text="Skipped, merged with a field already in the queue: %s"/>
+        <text name="fq_mapMergedInQueue" text="Field %s is merged with field %s, which is already in the queue"/>
         <text name="fq_savedCpMissing" text="%d Courseplay course(s) not found, the default is used"/>
         <text name="fq_cpExportField" text="Field %s"/>
         <text name="fq_cpServerSuffix" text="(Server)"/>

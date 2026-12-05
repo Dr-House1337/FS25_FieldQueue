@@ -37,7 +37,7 @@ FieldQueueCpSync.SERVER_FOLDER    = "FieldQueue_CpCourses"  -- inside the savega
 FieldQueueCpSync.COURSE_KEY       = "Courses.Course(0)"     -- Courseplay's file layout
 FieldQueueCpSync.CHUNK_BYTES      = 16000                   -- per network event
 FieldQueueCpSync.EVENTS_PER_FRAME = 2                       -- send rate of a transfer
-FieldQueueCpSync.SAMPLES          = 40                      -- waypoints looked at to find the field
+FieldQueueCpSync.SAMPLES          = 60                      -- waypoints looked at to find the field
 FieldQueueCpSync.MIN_SHARE        = 0.5                     -- of them that must lie on that field
 FieldQueueCpSync.MAX_DEPTH        = 8                       -- folder levels followed
 
@@ -320,13 +320,40 @@ function FieldQueueCpSync.loadCourse(file, path, vehicle)
     return course
 end
 
+-- The field a Courseplay course belongs to and every field it works. A course over merged fields
+-- belongs to the one most of it lies on, even when that is less than half (three fields merged),
+-- and is offered on all of them.
+function FieldQueueCpSync.placeCourse(samples, vehicle)
+    local covers = FieldQueueCourses.fieldsUnderPoints(samples, vehicle)
+    local fieldKey = FieldQueueCpSync.assignField(samples, vehicle)
+    if fieldKey == nil and #covers > 0 then
+        local best, bestN = nil, -1
+        for _, k in ipairs(covers) do
+            local n = 0
+            for _, p in ipairs(samples or {}) do
+                local f = FieldQueueFields:getFieldAtWorldPosition(p.x, p.z, vehicle)
+                if f ~= nil and f.key == k then n = n + 1 end
+            end
+            if n > bestN then best, bestN = k, n end
+        end
+        fieldKey = best
+    end
+    if fieldKey ~= nil and not FieldQueueCourses.covers({ covers = covers }, fieldKey) then
+        table.insert(covers, fieldKey)
+        table.sort(covers)
+    end
+    return fieldKey, covers
+end
+
 -- A library entry for a Courseplay course file.
 function FieldQueueCpSync.makeEntry(path, file, header, withHash, vehicle, who)
+    local fieldKey, covers = FieldQueueCpSync.placeCourse(header.samples, vehicle)
     return {
         libKey      = FieldQueueCourses.cpKey(path),
         path        = path,
         file        = file,
-        fieldKey    = FieldQueueCpSync.assignField(header.samples, vehicle),
+        fieldKey    = fieldKey,
+        covers      = covers,
         workWidth   = header.workWidth,
         origin      = "courseplay",
         vehicleName = who or "Courseplay",
@@ -358,9 +385,9 @@ function FieldQueueCpSync:indexRoot(root, withHash, vehicle)
                 changed = true
             else
                 if entry.fieldKey == nil then
-                    local fk = self.assignField(header.samples, vehicle)
+                    local fk, covers = self.placeCourse(header.samples, vehicle)
                     if fk ~= nil then
-                        entry.fieldKey = fk
+                        entry.fieldKey, entry.covers = fk, covers
                         changed = true
                     end
                 end
@@ -615,6 +642,7 @@ function FieldQueueCpSync:storeUploaded(path, text, fieldHint, who)
     if entry.fieldKey == nil and fieldHint ~= nil and fieldHint ~= ""
             and FieldQueueFields:getField(fieldHint, nil) ~= nil then
         entry.fieldKey = fieldHint
+        entry.covers = { fieldHint }
     end
     FieldQueueCourses.library[entry.libKey] = entry
     return true

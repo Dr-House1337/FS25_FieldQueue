@@ -1122,6 +1122,8 @@ function FQNet.writeCourseCatalog(streamId)
             streamWriteString(streamId, e.exportPath or "")
             streamWriteString(streamId, e.exportHash or "")
         end
+        -- The map fields it works: how a client knows which fields are merged.
+        streamWriteString(streamId, FieldQueueCourses.joinCovers(e.covers))
     end
 end
 
@@ -1147,6 +1149,7 @@ function FQNet.readCourseCatalog(streamId)
         else
             e.exportPath, e.exportHash = optString(path), optString(hash)
         end
+        e.covers = FieldQueueCourses.splitCovers(streamReadString(streamId))
     end
     return out
 end

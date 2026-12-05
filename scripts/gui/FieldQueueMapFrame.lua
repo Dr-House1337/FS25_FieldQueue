@@ -95,6 +95,69 @@ function FieldQueueMapFrame.fillFor(mode, chosenFill)
     return chosenFill
 end
 
+-- A field as the page names it, with the fields merged with it: "12+13" (FieldQueueCourses,
+-- "Merged fields").
+function FieldQueueMapFrame.fieldName(key, vehicle)
+    local f = key ~= nil and FieldQueueFields:getField(key, vehicle) or nil
+    local name = f ~= nil and tostring(f.name) or tostring(key)
+    for _, p in ipairs(FieldQueueCourses:partnersOf(key)) do
+        local pf = FieldQueueFields:getField(p, vehicle)
+        name = name .. "+" .. (pf ~= nil and tostring(pf.name) or tostring(p))
+    end
+    return name
+end
+
+-- Jobs on a field merged with one an earlier job of the same mode works: that job's course works
+-- this field too, so it would only do the same ground again. Returns the jobs to keep and the
+-- dropped ones as { job = , with = <the earlier job's field key> }.
+function FieldQueueMapFrame.dropMergedDuplicates(jobs)
+    local kept, dropped = {}, {}
+    for _, job in ipairs(jobs or {}) do
+        local with = nil
+        for _, k in ipairs(kept) do
+            if (k.adMode or 1) == (job.adMode or 1) and FieldQueueCourses:sameGroup(k.fieldKey, job.fieldKey) then
+                with = k.fieldKey
+                break
+            end
+        end
+        if with ~= nil then
+            table.insert(dropped, { job = job, with = with })
+        else
+            table.insert(kept, job)
+        end
+    end
+    return kept, dropped
+end
+
+-- Drop them from a start, from the vehicle's draft as well (the copy made at the press names its
+-- draft entry in _orig), and say so: in the status line and, because the menu closes on start, as
+-- a notification.
+function FieldQueueMapFrame:dropMergedJobs(vehicle, jobs)
+    local kept, dropped = FieldQueueMapFrame.dropMergedDuplicates(jobs)
+    if #dropped == 0 then return kept end
+    local draft = vehicle ~= nil and FieldQueueMapFrame.draftByVehicle[vehicle] or nil
+    local names = {}
+    for _, d in ipairs(dropped) do
+        if draft ~= nil and d.job._orig ~= nil then
+            for i = #draft, 1, -1 do
+                if draft[i] == d.job._orig then table.remove(draft, i) end
+            end
+        end
+        local f = FieldQueueFields:getField(d.job.fieldKey, vehicle)
+        local w = FieldQueueFields:getField(d.with, vehicle)
+        table.insert(names, string.format(i18n("fq_mapMergedWith", "%s (with %s)"),
+            f ~= nil and tostring(f.name) or tostring(d.job.fieldKey), w ~= nil and tostring(w.name) or tostring(d.with)))
+    end
+    local text = string.format(i18n("fq_mapMergedSkipped", "Skipped, merged with a field already in the queue: %s"),
+        table.concat(names, ", "))
+    print("[FieldQueue] " .. text)
+    self:setStatus(text)
+    if g_currentMission ~= nil and g_currentMission.addIngameNotification ~= nil then
+        g_currentMission:addIngameNotification(FSBaseMission.INGAME_NOTIFICATION_INFO, "[FieldQueue] " .. text)
+    end
+    return kept
+end
+
 -- Modes no longer offered, kept so a queue that still contains one is labelled rather than blank.
 -- Unloaders are set up on their harvester now (its crew); a stand-alone unloader job from an older
 -- queue is still labelled here, and still runs.
@@ -1317,6 +1380,16 @@ function FieldQueueMapFrame:onClickAddField()
         self:setStatus(string.format("%s is already the last entry", field.name))
         return
     end
+    -- A field merged with one already queued in this mode: that one's course works it too.
+    for _, j in ipairs(self.queue) do
+        if (j.adMode or 1) == mode.adMode and FieldQueueCourses:sameGroup(j.fieldKey, field.key) then
+            local other = FieldQueueFields:getField(j.fieldKey, nil)
+            self:setStatus(string.format(i18n("fq_mapMergedInQueue",
+                "Field %s is merged with field %s, which is already in the queue"),
+                tostring(field.name), other ~= nil and tostring(other.name) or tostring(j.fieldKey)))
+            return
+        end
+    end
     if mode.second ~= nil and self.chosenSecond == nil then
         self:setStatus(i18n(mode.second.key, mode.second.fallback) .. " is required for this mode")
         return
@@ -1531,6 +1604,7 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
     for _, job in ipairs(self.queue) do
         local copy = {}
         for k, v in pairs(job) do copy[k] = v end
+        copy._orig = job   -- the draft entry, so a merged duplicate can leave the draft too
         -- Left on the default: fix what that is now -- a Courseplay course of the vehicle's width,
         -- for a pickup the swather's course, else the vehicle's own width (stored, or generated
         -- below).
@@ -1545,6 +1619,10 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
         end
         table.insert(jobsAtPress, copy)
     end
+
+    -- Fields merged with one queued earlier in the same mode: known merges are dropped now, before
+    -- anything is generated; merges found by the generation below are dropped in buildAndStart.
+    jobsAtPress = self:dropMergedJobs(vehicle, jobsAtPress)
 
     -- A chosen Courseplay course must still be there: refuse rather than drive something else.
     for _, job in ipairs(jobsAtPress) do
@@ -1590,9 +1668,9 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
             -- skipped, and so the new course replaces it in the library rather than sitting beside
             -- it as a duplicate key.
             FieldQueueCourses:remove(FieldQueueCourses.libKey(job.fieldKey, width))
-            table.insert(missing, job.fieldKey)
+            table.insert(missing, { key = job.fieldKey, regen = true })
         elseif FieldQueueCourses:get(job.fieldKey, job.courseWidth or width) == nil then
-            table.insert(missing, job.fieldKey)
+            table.insert(missing, { key = job.fieldKey })
         end
     end
 
@@ -1607,7 +1685,8 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
     self:setStatus(string.format("%s: generating %d course(s) at %.1f m...", name, #missing, width))
     local pending = #missing
     local failed = {}
-    for _, key in ipairs(missing) do
+    for _, m in ipairs(missing) do
+        local key = m.key
         FieldQueueCourses:generate(key, vehicle, function(entry, err)
             pending = pending - 1
             if entry == nil then table.insert(failed, key .. ": " .. tostring(err)) end
@@ -1625,7 +1704,9 @@ function FieldQueueMapFrame:onClickStartQueue(keepProgress)
                 end
                 self:refreshPanel()
             end
-        end, FieldQueueCourses.startHintForMarker(targetByKey[key], vehicle))
+        end, FieldQueueCourses.startHintForMarker(targetByKey[key], vehicle),
+            -- A field merged with one generated just before reuses that course: same ground.
+            { reuseMerged = not m.regen })
     end
 end
 
@@ -1638,8 +1719,10 @@ end
 -- multiplayer.
 -- `source`: the queue as it was when Start was pressed (see onClickStartQueue).
 function FieldQueueMapFrame:buildAndStart(vehicle, width, keepProgress, source)
+    -- Merges the generation just found (FieldQueueCourses: a course records the fields it works).
+    source = self:dropMergedJobs(vehicle, source or self.queue)
     local jobs = {}
-    for _, job in ipairs(source or self.queue) do
+    for _, job in ipairs(source) do
         local key = job.fieldKey
         local field = FieldQueueFields:getField(key, vehicle)
         local noCourse = FieldQueueMapFrame.modeOf(job.adMode).noCourse == true
@@ -2489,7 +2572,7 @@ function FieldQueueMapFrame:refreshPanel()
         -- panel: it is what tells you whether queueing this field costs five minutes or an hour.
         set(self.valField, string.format("%s %s   %.1f ha%s",
             field.kind == "custom" and "Custom" or "Field",
-            tostring(field.name),
+            FieldQueueMapFrame.fieldName(field.key, nil),
             field.areaHa or 0,
             field.isOwned and "" or "   (not owned)"))
 
@@ -2510,7 +2593,7 @@ function FieldQueueMapFrame:refreshPanel()
     for i, job in ipairs(self.queue) do
         local mark = (mirrors and i == (live.currentJobIndex or 1)) and "> " or ""
         local f = FieldQueueFields:getField(job.fieldKey, vehicle)
-        local name = f ~= nil and f.name or job.fieldKey
+        local name = f ~= nil and FieldQueueMapFrame.fieldName(job.fieldKey, vehicle) or job.fieldKey
         local area = f ~= nil and string.format("  %.1f ha", f.areaHa or 0) or ""
         -- The mode is shown per row because a queue may legitimately mix them, and "field 15"
         -- twice with different modes is otherwise indistinguishable.
