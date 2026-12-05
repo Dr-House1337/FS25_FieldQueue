@@ -3387,6 +3387,24 @@ function FieldQueue:openMapMenuCmd()
     FieldQueueMenu.show()
 end
 
+-- Empty a vehicle's stopped queue: on the server (a client deletes the jobs there one by one,
+-- last first, with the existing event), and here. A running queue is left alone.
+function FieldQueue:clearJobs(vehicle)
+    local queue = vehicle ~= nil and self.queues[vehicle] or nil
+    if queue == nil or queue.isRunning then return false end
+    if not g_currentMission:getIsServer() then
+        for i = #(queue.jobs or {}), 1, -1 do
+            g_client:getServerConnection():sendEvent(FQDeleteJobEvent.new(vehicle, i))
+        end
+    end
+    queue.jobs = {}
+    queue.currentJobIndex = 1
+    queue.state = FieldQueue.STATE.IDLE
+    queue.resumable = false
+    if g_currentMission:getIsServer() then self:broadcastQueueState(vehicle) end
+    return true
+end
+
 function FieldQueue:clearQueueCmd()
     local vehicle = self:getEnteredVehicle()
     if vehicle == nil then
@@ -3398,9 +3416,15 @@ function FieldQueue:clearQueueCmd()
         print("[FieldQueue] Queue is still running! Use fqStop first.")
         return
     end
-    queue.jobs = {}
-    queue.currentJobIndex = 1
-    queue.state = FieldQueue.STATE.IDLE
+    -- On the server too, and the map page's draft: clearing only this machine's copy left the
+    -- queue to come back the next time the menu opened.
+    self:clearJobs(vehicle)
+    if FieldQueueMapFrame ~= nil and FieldQueueMapFrame.draftByVehicle ~= nil then
+        local draft = FieldQueueMapFrame.draftByVehicle[vehicle]
+        if draft ~= nil then
+            for i = #draft, 1, -1 do table.remove(draft, i) end
+        end
+    end
     print("[FieldQueue] Queue cleared.")
 end
 

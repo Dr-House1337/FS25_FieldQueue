@@ -191,15 +191,25 @@ end
 -- them apart, but Courseplay finds field boundaries on the ground, so a course made for one of them
 -- covers both -- and a queue holding both worked the area twice (2026-12-05).
 --
--- So every course records the map fields it works (entry.covers): those under its waypoints and,
--- for a generated one, those whose interior anchor lies inside the boundary Courseplay detected.
--- Fields that one course works together are merged. Known only once a course exists there:
--- before the first one is made, the fields stand apart. A merge undone in the game is forgotten
--- once the course that recorded it is deleted or made again.
+-- So every course records the map fields it works (entry.covers). Fields that one course works
+-- together are merged. Known only once a course exists there: before the first one is made, the
+-- fields stand apart. A merge undone in the game is forgotten once the course that recorded it is
+-- deleted or made again.
+--
+-- WHAT "WORKS A FIELD" MEANS: the course passes through the middle of it -- it comes within reach
+-- of the field's interior anchor (the game's field position, the point Courseplay starts its
+-- detection from). On a merged field the rows run straight across the partner, so its anchor is
+-- never more than about half a work width from a waypoint. The first version counted a field as
+-- worked when a few percent of the waypoints lay inside its map outline. Headlands run right
+-- along the edge, and the outlines of neighbours touch or overlap there, so fields that were never
+-- merged got named together, "12+13+20", chained over several courses (2026-12-05, in game).
 
-FieldQueueCourses.COVER_SAMPLES   = 300    -- waypoints looked at
-FieldQueueCourses.COVER_MIN_HITS  = 3      -- of them on a field before it counts as worked
-FieldQueueCourses.COVER_MIN_SHARE = 0.03   -- and at least this share
+FieldQueueCourses.ANCHOR_REACH_EXTRA = 10   -- m beyond half a work width
+-- Fields further apart than this (between their outlines' extents) are never merged: merging needs
+-- the ground between them worked, so they touch. A course that passes through the middle of a field
+-- across the map is filed under the wrong field, not proof of a merge (2026-12-05: field 86 was given
+-- field 73's course, and 73 is nowhere near 86).
+FieldQueueCourses.MERGE_MAX_GAP = 30
 
 function FieldQueueCourses.covers(entry, fieldKey)
     if entry == nil or fieldKey == nil or type(entry.covers) ~= "table" then return false end
@@ -209,8 +219,8 @@ function FieldQueueCourses.covers(entry, fieldKey)
     return false
 end
 
--- covers as one string, for the savegame and the network: "game:12|game:13". A field key never
--- holds "|" (custom field names come from Courseplay's file names).
+-- covers as one string, for the network: "game:12|game:13". A field key never holds "|" (custom
+-- field names come from Courseplay's file names).
 function FieldQueueCourses.joinCovers(list)
     return table.concat(list or {}, "|")
 end
@@ -221,57 +231,75 @@ function FieldQueueCourses.splitCovers(s)
     return out
 end
 
--- The map fields a set of points lies on, by enough of them; sorted keys.
-function FieldQueueCourses.fieldsUnderPoints(points, vehicle)
-    local hits, n = {}, 0
-    for _, p in ipairs(points or {}) do
-        n = n + 1
-        local f = FieldQueueFields:getFieldAtWorldPosition(p.x, p.z, vehicle)
-        if f ~= nil then hits[f.key] = (hits[f.key] or 0) + 1 end
-    end
-    local out = {}
-    for key, c in pairs(hits) do
-        if c >= FieldQueueCourses.COVER_MIN_HITS and c >= n * FieldQueueCourses.COVER_MIN_SHARE then
-            table.insert(out, key)
+-- Does a course pass through the middle of a field: within half its work width plus
+-- ANCHOR_REACH_EXTRA of the field's interior anchor?
+function FieldQueueCourses.passesAnchor(course, field, workWidth)
+    local wps = course ~= nil and course.waypoints or nil
+    if type(wps) ~= "table" or field == nil or field.dx == nil then return false end
+    local width = tonumber(workWidth) or tonumber(course.workWidth) or 6
+    local reach = width / 2 + FieldQueueCourses.ANCHOR_REACH_EXTRA
+    local reach2 = reach * reach
+    for _, wp in ipairs(wps) do
+        if wp.x ~= nil and wp.z ~= nil then
+            local dx, dz = wp.x - field.dx, wp.z - field.dz
+            if dx * dx + dz * dz <= reach2 then return true end
         end
     end
-    table.sort(out)
-    return out
+    return false
 end
 
--- Up to COVER_SAMPLES waypoint positions of a course, evenly spread.
-function FieldQueueCourses.coursePoints(course)
-    local wps = course ~= nil and course.waypoints or nil
-    if type(wps) ~= "table" or #wps == 0 then return {} end
-    local n = #wps
-    local count = math.min(n, FieldQueueCourses.COVER_SAMPLES)
-    local out = {}
-    for i = 0, count - 1 do
-        local ix = count > 1 and (math.floor(i * (n - 1) / (count - 1) + 0.5) + 1) or 1
-        local wp = wps[ix]
-        if wp ~= nil and wp.x ~= nil and wp.z ~= nil then table.insert(out, { x = wp.x, z = wp.z }) end
-    end
-    return out
-end
-
--- The map fields a course works: its own, those under its waypoints, and -- given the boundary
--- Courseplay detected for it -- every field whose interior anchor lies inside that boundary.
-function FieldQueueCourses.coveredFields(fieldKey, course, polygon, vehicle)
+-- The map fields a course works: its own, and every field it passes through the middle of
+-- (passesAnchor) that is joined to its own one -- next to it (MERGE_MAX_GAP), or next to a field
+-- already joined, so three merged in a row are found. Only fields whose outline overlaps the
+-- course's extent are looked at. Sorted keys.
+function FieldQueueCourses.coveredFields(fieldKey, course, workWidth, vehicle)
     local set = {}
     if fieldKey ~= nil then set[fieldKey] = true end
-    for _, k in ipairs(FieldQueueCourses.fieldsUnderPoints(FieldQueueCourses.coursePoints(course), vehicle)) do
-        set[k] = true
-    end
-    if type(polygon) == "table" and #polygon >= 3 then
-        local poly = {}
-        for _, v in ipairs(polygon) do
-            if v.x ~= nil and v.z ~= nil then table.insert(poly, { x = v.x, z = v.z }) end
+    local wps = course ~= nil and course.waypoints or nil
+    if type(wps) == "table" and #wps > 0 then
+        local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+        for _, wp in ipairs(wps) do
+            if wp.x ~= nil and wp.z ~= nil then
+                if wp.x < minX then minX = wp.x end
+                if wp.x > maxX then maxX = wp.x end
+                if wp.z < minZ then minZ = wp.z end
+                if wp.z > maxZ then maxZ = wp.z end
+            end
         end
+        local width = tonumber(workWidth) or tonumber(course.workWidth) or 6
         local fields, order = FieldQueueFields:getFields(vehicle)
+        local candidates = {}
         for _, key in ipairs(order or {}) do
             local f = fields[key]
-            if f ~= nil and f.dx ~= nil and FieldQueueFields.isPointInPolygon(poly, f.dx, f.dz) then
-                set[key] = true
+            local b = f ~= nil and f.bounds or nil
+            if not set[key] and f.dx ~= nil and b ~= nil
+                    and b.maxX >= minX and b.minX <= maxX and b.maxZ >= minZ and b.minZ <= maxZ
+                    and FieldQueueCourses.passesAnchor(course, f, width) then
+                table.insert(candidates, f)
+            end
+        end
+        local gap = FieldQueueCourses.MERGE_MAX_GAP
+        local function near(a, b)
+            return a ~= nil and b ~= nil and a.minX - b.maxX <= gap and b.minX - a.maxX <= gap
+                and a.minZ - b.maxZ <= gap and b.minZ - a.maxZ <= gap
+        end
+        local own = fieldKey ~= nil and fields[fieldKey] or nil
+        local joined = { own ~= nil and own.bounds or nil }
+        local open = true
+        while open do
+            open = false
+            for i = #candidates, 1, -1 do
+                local f = candidates[i]
+                local ok = own == nil
+                for _, jb in ipairs(joined) do
+                    if near(f.bounds, jb) then ok = true break end
+                end
+                if ok then
+                    set[f.key] = true
+                    table.insert(joined, f.bounds)
+                    table.remove(candidates, i)
+                    open = true
+                end
             end
         end
     end
@@ -279,6 +307,42 @@ function FieldQueueCourses.coveredFields(fieldKey, course, polygon, vehicle)
     for k in pairs(set) do table.insert(out, k) end
     table.sort(out)
     return out
+end
+
+-- The map field most of a course's waypoints lie on, and that share (0..1). For telling a course
+-- filed under the wrong field.
+function FieldQueueCourses.courseHome(course, vehicle)
+    local wps = course ~= nil and course.waypoints or nil
+    if type(wps) ~= "table" or #wps == 0 then return nil, 0 end
+    local n = #wps
+    local count = math.min(n, 200)
+    local hits, best, bestN, seen = {}, nil, 0, 0
+    for i = 0, count - 1 do
+        local wp = wps[count > 1 and (math.floor(i * (n - 1) / (count - 1) + 0.5) + 1) or 1]
+        if wp ~= nil and wp.x ~= nil and wp.z ~= nil then
+            seen = seen + 1
+            local f = FieldQueueFields:getFieldAtWorldPosition(wp.x, wp.z, vehicle)
+            if f ~= nil then
+                hits[f.key] = (hits[f.key] or 0) + 1
+                if hits[f.key] > bestN then best, bestN = f.key, hits[f.key] end
+            end
+        end
+    end
+    return best, seen > 0 and bestN / seen or 0
+end
+
+-- A course filed under the wrong field: it lies mostly (60 %) on another field and never passes
+-- through the middle of its own. Then it drives that other field whenever its own is queued. How one
+-- came about (2026-12-05, field 73 holding field 86's course): Courseplay loads every course it
+-- generates into the vehicle, and "take the vehicle's course" filed what the vehicle held -- the
+-- last field generated -- under the field selected. Returns true and the field it lies on.
+function FieldQueueCourses.misfiled(fieldKey, course, workWidth, vehicle)
+    if fieldKey == nil or course == nil then return false, nil end
+    local home, share = FieldQueueCourses.courseHome(course, vehicle)
+    if home == nil or home == fieldKey or share < 0.6 then return false, home end
+    local own = FieldQueueFields:getField(fieldKey, vehicle)
+    if own == nil or FieldQueueCourses.passesAnchor(course, own, workWidth) then return false, home end
+    return true, home
 end
 
 -- Every field in a merged group -> all keys of its group, sorted; fields on their own are absent.
@@ -357,13 +421,11 @@ end
 
 -- Provenance is stored, not just the numbers: a bare list of widths gives the player no way to
 -- tell which entry is the mower's course, which is exactly the choice they have to make.
--- polygon: the field boundary Courseplay detected for a generated course, when there is one; it
--- finds fields merged with this one (coveredFields).
-function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin, polygon)
+function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin)
     if fieldKey == nil or course == nil or workWidth == nil then return nil end
     local key = self.libKey(fieldKey, workWidth)
     local entry = {
-        covers      = FieldQueueCourses.coveredFields(fieldKey, course, polygon, vehicle),
+        covers      = FieldQueueCourses.coveredFields(fieldKey, course, workWidth, vehicle),  -- merged fields
         libKey      = key,
         fieldKey    = fieldKey,
         workWidth   = workWidth,
@@ -515,6 +577,16 @@ function FieldQueueCourses:captureFromVehicle(fieldKey, vehicle)
     local width = course.workWidth
     if width == nil or width <= 0 then width = self.getWorkWidth(vehicle) end
     if width == nil then return nil, "could not determine a work width" end
+    -- The vehicle may hold another field's course: Courseplay loads every course it generates.
+    local wrong, home = FieldQueueCourses.misfiled(fieldKey, course, width, vehicle)
+    if wrong then
+        local hf = FieldQueueFields:getField(home, vehicle)
+        local of = FieldQueueFields:getField(fieldKey, vehicle)
+        local text = (g_i18n ~= nil and g_i18n:hasText("fq_coursesCaptureWrongField"))
+            and g_i18n:getText("fq_coursesCaptureWrongField") or "the vehicle's course lies on field %s, not on field %s"
+        return nil, string.format(text, hf ~= nil and tostring(hf.name) or tostring(home),
+            of ~= nil and tostring(of.name) or tostring(fieldKey))
+    end
     return self:store(fieldKey, course, width, vehicle, "captured")
 end
 
@@ -711,7 +783,7 @@ function FieldQueueCourses:startNext()
             finish(req, nil, "generator returned no course (field too small or unreachable?)")
         else
             local entry = FieldQueueCourses:store(req.fieldKey, course, req.workWidth,
-                vehicle, "generated", req.polygon)
+                vehicle, "generated")
             finish(req, entry, nil)
         end
     end
@@ -730,7 +802,6 @@ function FieldQueueCourses:startNext()
                     finish(req, nil, "field boundary detection found no field")
                     return
                 end
-                req.polygon = fieldPolygon   -- the ground's boundary: finds merged fields (store)
                 local okGen, errGen = pcall(function()
                     cgi:startGeneration(startPos, vehicle, settings, self, onCourse,
                         fieldPolygon, islandPolygons)
@@ -796,7 +867,6 @@ local function getSchema(vehicle)
     schema:register(XMLValueType.STRING, base .. "#origin",      "generated or captured")
     schema:register(XMLValueType.INT,    base .. "#savedDay",    "In-game day it was stored")
     schema:register(XMLValueType.BOOL,   base .. "#windrower",   "Driven by a rake: where the swaths lie")
-    schema:register(XMLValueType.STRING, base .. "#covers",      "Map fields the course works, | separated (merged fields)")
     local ok = pcall(function()
         env.CpCourseManager.registerXmlSchemaValues(schema, base .. ".Course")
     end)
@@ -836,7 +906,6 @@ function FieldQueueCourses:save(vehicle)
             xmlFile:setValue(base .. "#origin",      entry.origin or "generated")
             xmlFile:setValue(base .. "#savedDay",    entry.savedDay or 0)
             xmlFile:setValue(base .. "#windrower",   entry.windrower == true)
-            xmlFile:setValue(base .. "#covers",      FieldQueueCourses.joinCovers(entry.covers))
             local ok = pcall(function() entry.course:saveToXml(xmlFile, base .. ".Course") end)
             if ok then
                 saved = saved + 1
@@ -894,13 +963,21 @@ function FieldQueueCourses:load(vehicle)
         local ok, course = pcall(function()
             return env.Course.createFromXml(nil, xmlFile, base .. ".Course")
         end)
+        local wrong, home = false, nil
         if ok and course ~= nil and width ~= nil then
+            wrong, home = FieldQueueCourses.misfiled(fieldKey, course, width, nil)
+        end
+        if wrong then
+            -- Dropped, not kept: queued, it would drive the other field. Made again when needed.
+            print(string.format("[FieldQueue] WARNING: the stored course %s lies on %s, not on %s - " ..
+                "dropped; it is generated again when %s is queued", self.libKey(fieldKey, width),
+                tostring(home), tostring(fieldKey), tostring(fieldKey)))
+        elseif ok and course ~= nil and width ~= nil then
             local key = self.libKey(fieldKey, width)
-            -- Stores written before merged fields were known carry no covers: work them out now.
-            local covers = FieldQueueCourses.splitCovers(xmlFile:getValue(base .. "#covers"))
-            if #covers == 0 then covers = FieldQueueCourses.coveredFields(fieldKey, course, nil, nil) end
             self.library[key] = {
-                covers      = covers,
+                -- Worked out on every load rather than stored: a store saved by 2.0.2.0 carried
+                -- merges that were none (see "Merged fields").
+                covers      = FieldQueueCourses.coveredFields(fieldKey, course, width, nil),
                 libKey      = key,
                 fieldKey    = fieldKey,
                 workWidth   = width,
@@ -1036,6 +1113,33 @@ function FieldQueueCourses:dropCmd(libKey)
     end
 end
 
+-- Which fields each stored course works, and the merged groups that follow (verbose detail for a
+-- report: where a course lies when this machine has its waypoints).
+function FieldQueueCourses:mergedCmd()
+    local keys = {}
+    for key in pairs(self.library) do table.insert(keys, key) end
+    table.sort(keys)
+    print(string.format("[FieldQueue] %d stored courses", #keys))
+    for _, key in ipairs(keys) do
+        local e = self.library[key]
+        local where = "no waypoints here (server has them)"
+        if e.course ~= nil then
+            local home, share = FieldQueueCourses.courseHome(e.course, nil)
+            where = string.format("mostly on %s (%.0f %%)", tostring(home), share * 100)
+        end
+        print(string.format("  %-28s field %-12s works %-28s %s", tostring(key), tostring(e.fieldKey),
+            FieldQueueCourses.joinCovers(e.covers), where))
+    end
+    local seen = {}
+    for k, members in pairs(self:mergeGroups()) do
+        if not seen[members] then
+            seen[members] = true
+            print("  merged: " .. table.concat(members, " + "))
+        end
+    end
+end
+
+addConsoleCommand("fqMerged",     "FieldQueue: list which fields each stored course works (merged fields)", "mergedCmd", FieldQueueCourses)
 addConsoleCommand("fqGenerate",   "FieldQueue: generate a course for a field <field>",  "generateCmd", FieldQueueCourses)
 addConsoleCommand("fqCapture",    "FieldQueue: file the vehicle's CP course for <field>", "captureCmd", FieldQueueCourses)
 addConsoleCommand("fqCourses",    "FieldQueue: list the course library [filter]",       "listCmd",     FieldQueueCourses)

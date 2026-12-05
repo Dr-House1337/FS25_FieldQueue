@@ -170,6 +170,7 @@
         <text name="fq_coursesGenFailed" text="Could not generate: %s"/>
         <text name="fq_coursesCaptured" text="Filed the vehicle's course for %s at %.1f m (%d waypoints)"/>
         <text name="fq_coursesCaptureFailed" text="Could not take the course: %s"/>
+        <text name="fq_coursesCaptureWrongField" text="the vehicle's course lies on field %s, not on field %s"/>
         <text name="fq_coursesDetail" text="%s  |  %.1f m  |  %d waypoints  |  %s by %s, day %d"/>
         <text name="fq_coursesOriginGenerated" text="generated"/>
         <text name="fq_coursesOriginCaptured" text="captured"/>

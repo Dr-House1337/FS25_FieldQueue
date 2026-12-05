@@ -124,9 +124,6 @@ local function isPointInPolygon(poly, x, z)
     return inside
 end
 
--- Also for the course library: which map fields lie inside a boundary Courseplay detected.
-FieldQueueFields.isPointInPolygon = isPointInPolygon
-
 local function distToSegmentSq(px, pz, ax, az, bx, bz)
     local dx, dz = bx - ax, bz - az
     local lenSq = dx * dx + dz * dz

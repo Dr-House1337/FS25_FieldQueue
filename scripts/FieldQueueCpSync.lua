@@ -320,35 +320,35 @@ function FieldQueueCpSync.loadCourse(file, path, vehicle)
     return course
 end
 
--- The field a Courseplay course belongs to and every field it works. A course over merged fields
--- belongs to the one most of it lies on, even when that is less than half (three fields merged),
--- and is offered on all of them.
-function FieldQueueCpSync.placeCourse(samples, vehicle)
-    local covers = FieldQueueCourses.fieldsUnderPoints(samples, vehicle)
-    local fieldKey = FieldQueueCpSync.assignField(samples, vehicle)
-    if fieldKey == nil and #covers > 0 then
-        local best, bestN = nil, -1
-        for _, k in ipairs(covers) do
-            local n = 0
-            for _, p in ipairs(samples or {}) do
-                local f = FieldQueueFields:getFieldAtWorldPosition(p.x, p.z, vehicle)
-                if f ~= nil and f.key == k then n = n + 1 end
-            end
-            if n > bestN then best, bestN = k, n end
+-- The field a Courseplay course belongs to and every field it works. It belongs to the field at
+-- least half its sampled waypoints lie on (assignField), else simply the one most lie on (three
+-- merged fields). Which others it works is the rule in FieldQueueCourses ("Merged fields"), which
+-- needs the whole course: it is read only when the samples touch more than one field at all.
+-- Returns fieldKey, covers, and the course when it was read.
+function FieldQueueCpSync.placeCourse(samples, vehicle, readCourse, workWidth)
+    local hits, best, bestN, touched = {}, nil, 0, 0
+    for _, p in ipairs(samples or {}) do
+        local f = FieldQueueFields:getFieldAtWorldPosition(p.x, p.z, vehicle)
+        if f ~= nil then
+            if hits[f.key] == nil then touched = touched + 1 end
+            hits[f.key] = (hits[f.key] or 0) + 1
+            if hits[f.key] > bestN then best, bestN = f.key, hits[f.key] end
         end
-        fieldKey = best
     end
-    if fieldKey ~= nil and not FieldQueueCourses.covers({ covers = covers }, fieldKey) then
-        table.insert(covers, fieldKey)
-        table.sort(covers)
-    end
-    return fieldKey, covers
+    local fieldKey = FieldQueueCpSync.assignField(samples, vehicle) or best
+    if fieldKey == nil then return nil, {}, nil end
+    if touched <= 1 or readCourse == nil then return fieldKey, { fieldKey }, nil end
+    local course = readCourse()
+    if course == nil then return fieldKey, { fieldKey }, nil end
+    return fieldKey, FieldQueueCourses.coveredFields(fieldKey, course, workWidth, vehicle), course
 end
 
 -- A library entry for a Courseplay course file.
 function FieldQueueCpSync.makeEntry(path, file, header, withHash, vehicle, who)
-    local fieldKey, covers = FieldQueueCpSync.placeCourse(header.samples, vehicle)
+    local fieldKey, covers, course = FieldQueueCpSync.placeCourse(header.samples, vehicle,
+        function() return (FieldQueueCpSync.loadCourse(file, path, vehicle)) end, header.workWidth)
     return {
+        course      = course,   -- when it had to be read to place it; otherwise read on first use
         libKey      = FieldQueueCourses.cpKey(path),
         path        = path,
         file        = file,
@@ -385,9 +385,11 @@ function FieldQueueCpSync:indexRoot(root, withHash, vehicle)
                 changed = true
             else
                 if entry.fieldKey == nil then
-                    local fk, covers = self.placeCourse(header.samples, vehicle)
+                    local fk, covers, course = self.placeCourse(header.samples, vehicle,
+                        function() return (self.loadCourse(f.file, f.path, vehicle)) end, header.workWidth)
                     if fk ~= nil then
                         entry.fieldKey, entry.covers = fk, covers
+                        entry.course = entry.course or course
                         changed = true
                     end
                 end

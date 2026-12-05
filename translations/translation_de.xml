@@ -170,6 +170,7 @@
         <text name="fq_coursesGenFailed" text="Konnte nicht erzeugen: %s"/>
         <text name="fq_coursesCaptured" text="Kurs des Fahrzeugs für %s mit %.1f m abgelegt (%d Wegpunkte)"/>
         <text name="fq_coursesCaptureFailed" text="Kurs konnte nicht übernommen werden: %s"/>
+        <text name="fq_coursesCaptureWrongField" text="der Kurs im Fahrzeug liegt auf Feld %s, nicht auf Feld %s"/>
         <text name="fq_coursesDetail" text="%s  |  %.1f m  |  %d Wegpunkte  |  %s von %s, Tag %d"/>
         <text name="fq_coursesOriginGenerated" text="erzeugt"/>
         <text name="fq_coursesOriginCaptured" text="übernommen"/>

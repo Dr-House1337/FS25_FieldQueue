@@ -36,6 +36,11 @@ end
 -- queues are per vehicle. Only SAVED queues are global. Weak keys, so a sold vehicle's draft is
 -- collected with it rather than pinned for the session.
 FieldQueueMapFrame.draftByVehicle = setmetatable({}, { __mode = "k" })
+
+-- Vehicles whose draft has been filled from their queue once this session (bindDraft). Once only:
+-- filled again whenever the draft was empty, a queue the player had just emptied came back the
+-- next time the menu opened (2026-12-05, right after a restart, with the restored queue).
+FieldQueueMapFrame.draftSeeded = setmetatable({}, { __mode = "k" })
 -- Draft for "no vehicle at all", so planning on foot with nothing selectable still has somewhere
 -- to put fields.
 FieldQueueMapFrame.draftNoVehicle = {}
@@ -325,12 +330,13 @@ function FieldQueueMapFrame:bindDraft(vehicle)
         -- client, from the server): show it. Until this the page opened empty beside a
         -- "Continue (2/3)" button, with nothing to say what would be continued. Filled in place so
         -- the table the store holds stays the one the page edits.
-        if #draft == 0 then
+        if #draft == 0 and not FieldQueueMapFrame.draftSeeded[vehicle] then
             local q = FieldQueue.queues ~= nil and FieldQueue.queues[vehicle] or nil
             if q ~= nil and q.jobs ~= nil and #q.jobs > 0 then
                 for _, j in ipairs(FieldQueue.draftFromJobs(q.jobs)) do
                     table.insert(draft, j)
                 end
+                FieldQueueMapFrame.draftSeeded[vehicle] = true
             end
         end
     end
@@ -1491,6 +1497,14 @@ function FieldQueueMapFrame:onClickRemoveField()
     local ix = math.min(math.max(self.queueIndex or 1, 1), #self.queue)
     table.remove(self.queue, ix)
     self.queueIndex = math.min(ix, math.max(#self.queue, 1))
+    -- The last entry gone: the vehicle's stopped queue goes too. Otherwise it stood there behind an
+    -- empty list -- "Continue" still offered -- and came back as the draft after a restart.
+    if #self.queue == 0 then
+        local vehicle = self.fqMenu ~= nil and self.fqMenu:getCurrentVehicle() or nil
+        if vehicle ~= nil and FieldQueueMapFrame.draftByVehicle[vehicle] == self.queue then
+            FieldQueue:clearJobs(vehicle)
+        end
+    end
     self:setStatus(string.format("%d in queue", #self.queue))
     self:refreshPanel()
     if self.fqMenu ~= nil then self.fqMenu:updateButtonsPanel(self) end
