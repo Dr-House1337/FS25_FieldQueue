@@ -231,6 +231,116 @@ function FieldQueueCourses.splitCovers(s)
     return out
 end
 
+-- THE OUTLINE OF A MERGED FIELD. The map knows only the fields apart, so the map page outlined the
+-- one clicked and left its partner bare (2026-12-06). Courseplay's boundary detection, which every
+-- generation starts with, finds the merged area on the ground. That outline is kept with the course
+-- (entry.boundary, a list of {x, z}), saved, and sent with the catalogue, so the map page can draw it
+-- round the whole merged area. Only for a course over several fields: for a single field the map's
+-- own outline is the same thing. A course that was not generated here (captured, Courseplay's own,
+-- or made before 2026-12-06) has none; the map page then outlines every field of the group.
+FieldQueueCourses.BOUNDARY_TOLERANCE  = 1.0   -- m: a point closer than this to the line is left out
+FieldQueueCourses.BOUNDARY_MAX_POINTS = 300   -- a few kB in the savegame and on the wire
+
+-- A closed outline thinned to the points that shape it (Ramer-Douglas-Peucker), rounded to 0.1 m.
+-- Takes {x, z} or Courseplay's {x, y, z} vertices; a repeated first point at the end is dropped. The
+-- tolerance doubles until at most maxPoints are left. nil for fewer than three points.
+function FieldQueueCourses.simplifyPolygon(points, tolerance, maxPoints)
+    local pts = {}
+    for _, p in ipairs(type(points) == "table" and points or {}) do
+        local x, z = tonumber(p.x), tonumber(p.z)
+        if x ~= nil and z ~= nil then
+            local last = pts[#pts]
+            if last == nil or last.x ~= x or last.z ~= z then table.insert(pts, { x = x, z = z }) end
+        end
+    end
+    if #pts > 1 and pts[1].x == pts[#pts].x and pts[1].z == pts[#pts].z then table.remove(pts) end
+    if #pts < 3 then return nil end
+    tolerance = tolerance or FieldQueueCourses.BOUNDARY_TOLERANCE
+    maxPoints = maxPoints or FieldQueueCourses.BOUNDARY_MAX_POINTS
+
+    -- Run as an open line that ends where it starts; the first "segment" is then a point, and the
+    -- point furthest from it is kept first.
+    local ring = {}
+    for i, p in ipairs(pts) do ring[i] = p end
+    ring[#ring + 1] = pts[1]
+    local function distance(p, a, b)
+        local dx, dz = b.x - a.x, b.z - a.z
+        local len2 = dx * dx + dz * dz
+        local t = 0
+        if len2 > 0 then t = math.max(0, math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2)) end
+        local ex, ez = p.x - (a.x + t * dx), p.z - (a.z + t * dz)
+        return math.sqrt(ex * ex + ez * ez)
+    end
+    local function round(v) return math.floor(v * 10 + 0.5) / 10 end
+    while true do
+        local keep = { [1] = true }
+        local stack = { { 1, #ring } }
+        while #stack > 0 do
+            local seg = table.remove(stack)
+            local i0, i1 = seg[1], seg[2]
+            local best, bestD = nil, tolerance
+            for i = i0 + 1, i1 - 1 do
+                local d = distance(ring[i], ring[i0], ring[i1])
+                if d > bestD then best, bestD = i, d end
+            end
+            if best ~= nil then
+                keep[best] = true
+                table.insert(stack, { i0, best })
+                table.insert(stack, { best, i1 })
+            end
+        end
+        local out = {}
+        for i = 1, #ring - 1 do
+            if keep[i] then table.insert(out, { x = round(ring[i].x), z = round(ring[i].z) }) end
+        end
+        if #out <= maxPoints then
+            return #out >= 3 and out or nil
+        end
+        tolerance = tolerance * 2
+    end
+end
+
+-- An outline as one string, for the savegame and the network: "x,z;x,z;...". "" for none.
+function FieldQueueCourses.joinPolygon(poly)
+    if type(poly) ~= "table" or #poly < 3 then return "" end
+    local parts = {}
+    for _, p in ipairs(poly) do table.insert(parts, string.format("%.1f,%.1f", p.x, p.z)) end
+    return table.concat(parts, ";")
+end
+
+function FieldQueueCourses.splitPolygon(s)
+    local out = {}
+    for x, z in tostring(s or ""):gmatch("(-?[%d%.]+),(-?[%d%.]+)") do
+        local nx, nz = tonumber(x), tonumber(z)
+        if nx ~= nil and nz ~= nil then table.insert(out, { x = nx, z = nz }) end
+    end
+    if #out < 3 then return nil end
+    return out
+end
+
+-- The ground outline of the merged area a field belongs to: from a course that works this field and
+-- at least one other and carries one. Among several, the one over the most fields, then the newest,
+-- so the drawing does not flip between frames. nil when no such course has one.
+function FieldQueueCourses:mergedBoundary(fieldKey)
+    if fieldKey == nil then return nil end
+    local best = nil
+    for _, e in pairs(self.library) do
+        if e.boundary ~= nil and type(e.covers) == "table" and #e.covers >= 2
+                and FieldQueueCourses.covers(e, fieldKey) then
+            if best == nil then
+                best = e
+            else
+                local n, bn = #e.covers, #best.covers
+                local d, bd = e.savedDay or 0, best.savedDay or 0
+                if n > bn or (n == bn and (d > bd or (d == bd and tostring(e.libKey) < tostring(best.libKey)))) then
+                    best = e
+                end
+            end
+        end
+    end
+    return best ~= nil and best.boundary or nil
+end
+
 -- Does a course pass through the middle of a field: within half its work width plus
 -- ANCHOR_REACH_EXTRA of the field's interior anchor?
 function FieldQueueCourses.passesAnchor(course, field, workWidth)
@@ -421,11 +531,15 @@ end
 
 -- Provenance is stored, not just the numbers: a bare list of widths gives the player no way to
 -- tell which entry is the mower's course, which is exactly the choice they have to make.
-function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin)
+-- boundary: the field outline Courseplay detected for it, kept only when the course works merged
+-- fields (see "THE OUTLINE OF A MERGED FIELD").
+function FieldQueueCourses:store(fieldKey, course, workWidth, vehicle, origin, boundary)
     if fieldKey == nil or course == nil or workWidth == nil then return nil end
     local key = self.libKey(fieldKey, workWidth)
+    local covers = FieldQueueCourses.coveredFields(fieldKey, course, workWidth, vehicle)
     local entry = {
-        covers      = FieldQueueCourses.coveredFields(fieldKey, course, workWidth, vehicle),  -- merged fields
+        covers      = covers,   -- merged fields
+        boundary    = #covers >= 2 and FieldQueueCourses.simplifyPolygon(boundary) or nil,
         libKey      = key,
         fieldKey    = fieldKey,
         workWidth   = workWidth,
@@ -494,6 +608,8 @@ function FieldQueueCourses:applyCatalog(entries)
         local got  = fetched[e.libKey]
         if mine ~= nil then
             e.course = mine.course
+            -- Until the server has it, the outline detected here exists only here.
+            if e.boundary == nil then e.boundary = mine.boundary end
         elseif got ~= nil and got.waypoints == e.waypoints and got.savedDay == e.savedDay then
             e.course = got.course
             e.fromServer = true
@@ -553,7 +669,8 @@ function FieldQueueCourses:pushToServer(entry, vehicle)
     if g_currentMission == nil or g_currentMission:getIsServer() then return end
     if g_client == nil or FQCourseSyncEvent == nil then return end
     g_client:getServerConnection():sendEvent(FQCourseSyncEvent.new(vehicle, entry.fieldKey,
-        entry.workWidth, entry.course, vehicle.getName ~= nil and vehicle:getName() or "?"))
+        entry.workWidth, entry.course, vehicle.getName ~= nil and vehicle:getName() or "?", nil,
+        entry.boundary))
 end
 
 -- The escape hatch for a hand-tuned course. We never read CP's course files, so without this a
@@ -783,7 +900,7 @@ function FieldQueueCourses:startNext()
             finish(req, nil, "generator returned no course (field too small or unreachable?)")
         else
             local entry = FieldQueueCourses:store(req.fieldKey, course, req.workWidth,
-                vehicle, "generated")
+                vehicle, "generated", req.boundary)
             finish(req, entry, nil)
         end
     end
@@ -802,6 +919,9 @@ function FieldQueueCourses:startNext()
                     finish(req, nil, "field boundary detection found no field")
                     return
                 end
+                -- The field as the ground shows it: the outline of a merged field (store keeps it
+                -- only then).
+                req.boundary = fieldPolygon
                 local okGen, errGen = pcall(function()
                     cgi:startGeneration(startPos, vehicle, settings, self, onCourse,
                         fieldPolygon, islandPolygons)
@@ -867,6 +987,7 @@ local function getSchema(vehicle)
     schema:register(XMLValueType.STRING, base .. "#origin",      "generated or captured")
     schema:register(XMLValueType.INT,    base .. "#savedDay",    "In-game day it was stored")
     schema:register(XMLValueType.BOOL,   base .. "#windrower",   "Driven by a rake: where the swaths lie")
+    schema:register(XMLValueType.STRING, base .. "#boundary",    "Outline of the merged fields it works: x,z;x,z;...")
     local ok = pcall(function()
         env.CpCourseManager.registerXmlSchemaValues(schema, base .. ".Course")
     end)
@@ -906,6 +1027,9 @@ function FieldQueueCourses:save(vehicle)
             xmlFile:setValue(base .. "#origin",      entry.origin or "generated")
             xmlFile:setValue(base .. "#savedDay",    entry.savedDay or 0)
             xmlFile:setValue(base .. "#windrower",   entry.windrower == true)
+            if entry.boundary ~= nil then
+                xmlFile:setValue(base .. "#boundary", FieldQueueCourses.joinPolygon(entry.boundary))
+            end
             local ok = pcall(function() entry.course:saveToXml(xmlFile, base .. ".Course") end)
             if ok then
                 saved = saved + 1
@@ -974,10 +1098,13 @@ function FieldQueueCourses:load(vehicle)
                 tostring(home), tostring(fieldKey), tostring(fieldKey)))
         elseif ok and course ~= nil and width ~= nil then
             local key = self.libKey(fieldKey, width)
+            -- Worked out on every load rather than stored: a store saved by 2.0.2.0 carried
+            -- merges that were none (see "Merged fields").
+            local covers = FieldQueueCourses.coveredFields(fieldKey, course, width, nil)
             self.library[key] = {
-                -- Worked out on every load rather than stored: a store saved by 2.0.2.0 carried
-                -- merges that were none (see "Merged fields").
-                covers      = FieldQueueCourses.coveredFields(fieldKey, course, width, nil),
+                covers      = covers,
+                boundary    = #covers >= 2
+                              and FieldQueueCourses.splitPolygon(xmlFile:getValue(base .. "#boundary")) or nil,
                 libKey      = key,
                 fieldKey    = fieldKey,
                 workWidth   = width,

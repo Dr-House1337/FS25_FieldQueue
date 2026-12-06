@@ -86,7 +86,9 @@ end
 
 -- libKey: set when the server answers a request, so a Courseplay course ("cp:...") is filed
 -- under its own key on the client; empty when a client ships a generated course.
-function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName, libKey)
+-- boundary: the outline Courseplay detected on the client that generated it, for a course over
+-- merged fields (FieldQueueCourses "THE OUTLINE OF A MERGED FIELD"); none the other way.
+function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName, libKey, boundary)
     local self = FQCourseSyncEvent.emptyNew()
     self.vehicle     = vehicle
     self.fieldKey    = fieldKey or ""
@@ -94,6 +96,7 @@ function FQCourseSyncEvent.new(vehicle, fieldKey, workWidth, course, vehicleName
     self.course      = course
     self.vehicleName = vehicleName or "?"
     self.libKey      = libKey or ""
+    self.boundary    = boundary
     return self
 end
 
@@ -103,6 +106,7 @@ function FQCourseSyncEvent:writeStream(streamId, connection)
     streamWriteFloat32(streamId, self.workWidth)
     streamWriteString(streamId, self.vehicleName)
     streamWriteString(streamId, self.libKey or "")
+    streamWriteString(streamId, FieldQueueCourses.joinPolygon(self.boundary))
     local ok = self.course ~= nil and self.course.writeStream ~= nil
     streamWriteBool(streamId, ok)
     if ok then
@@ -116,6 +120,7 @@ function FQCourseSyncEvent:readStream(streamId, connection)
     self.workWidth   = streamReadFloat32(streamId)
     self.vehicleName = streamReadString(streamId)
     self.libKey      = streamReadString(streamId)
+    self.boundary    = FieldQueueCourses.splitPolygon(streamReadString(streamId))
     if streamReadBool(streamId) then
         local env = FieldQueueFields ~= nil and FieldQueueFields.getCpEnv(self.vehicle) or nil
         if env ~= nil and env.Course ~= nil and env.Course.createFromStream ~= nil then
@@ -144,7 +149,7 @@ function FQCourseSyncEvent:run(connection)
         return
     end
     -- The vehicle is passed so the entry learns whether a rake made it (FieldQueueCourses:store).
-    FieldQueueCourses:store(self.fieldKey, self.course, self.workWidth, self.vehicle, "synced")
+    FieldQueueCourses:store(self.fieldKey, self.course, self.workWidth, self.vehicle, "synced", self.boundary)
     -- Name the machine it came from, not the server, so the library still says who made it.
     local entry = FieldQueueCourses:get(self.fieldKey, self.workWidth)
     if entry ~= nil then entry.vehicleName = self.vehicleName end
@@ -1128,8 +1133,10 @@ function FQNet.writeCourseCatalog(streamId)
             streamWriteString(streamId, e.exportPath or "")
             streamWriteString(streamId, e.exportHash or "")
         end
-        -- The map fields it works: how a client knows which fields are merged.
+        -- The map fields it works: how a client knows which fields are merged. And, for a merged
+        -- one, its outline on the ground, which the map page draws.
         streamWriteString(streamId, FieldQueueCourses.joinCovers(e.covers))
+        streamWriteString(streamId, FieldQueueCourses.joinPolygon(e.boundary))
     end
 end
 
@@ -1156,6 +1163,7 @@ function FQNet.readCourseCatalog(streamId)
             e.exportPath, e.exportHash = optString(path), optString(hash)
         end
         e.covers = FieldQueueCourses.splitCovers(streamReadString(streamId))
+        e.boundary = FieldQueueCourses.splitPolygon(streamReadString(streamId))
     end
     return out
 end

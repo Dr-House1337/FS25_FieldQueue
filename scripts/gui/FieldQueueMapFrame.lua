@@ -1125,6 +1125,25 @@ function FieldQueueMapFrame:drawPolygon(map, poly, r, g, b, a, thickness)
     self:drawPolyline(map, poly, r, g, b, a, thickness, true)
 end
 
+-- The outlines to draw for a field. On its own: its map outline. Merged with others: one outline
+-- round the whole merged area, as Courseplay found it on the ground when it made the course
+-- (FieldQueueCourses:mergedBoundary); a merged field whose course has none (captured, Courseplay's
+-- own, made before 2026-12-06) gets the map outline of every field in its group instead, so the
+-- partner is not left bare (2026-12-06). groups: FieldQueueCourses:mergeGroups(), once per frame.
+function FieldQueueMapFrame.outlinesFor(field, vehicle, groups)
+    if field == nil then return {} end
+    local group = groups ~= nil and groups[field.key] or nil
+    if group == nil then return { field.polygon } end
+    local boundary = FieldQueueCourses:mergedBoundary(field.key)
+    if boundary ~= nil then return { boundary } end
+    local out = {}
+    for _, key in ipairs(group) do
+        local f = key == field.key and field or FieldQueueFields:getField(key, vehicle)
+        if f ~= nil and f.polygon ~= nil then table.insert(out, f.polygon) end
+    end
+    return out
+end
+
 -- The course the selected field would be driven with, as currently chosen in the course row:
 -- a stored variant, the vehicle's loaded course, or (for "generate") nothing yet. On a client the
 -- waypoints are fetched from the server the first time a course is looked at and drawn once they
@@ -1165,14 +1184,18 @@ function FieldQueueMapFrame:onDrawPostIngameMap(element, ingameMap)
     local thick = 4 / g_screenHeight
 
     -- Queued fields first and thinner, so the selected outline reads on top when a field is both.
+    -- A merged field is outlined as a whole (outlinesFor).
+    local groups = FieldQueueCourses:mergeGroups()
     for _, job in ipairs(self.queue or {}) do
         local f = FieldQueueFields:getField(job.fieldKey, vehicle)
-        if f ~= nil then
-            self:drawPolygon(ingameMap, f.polygon, 0.15, 0.68, 0.84, 0.85, thin)
+        for _, poly in ipairs(FieldQueueMapFrame.outlinesFor(f, vehicle, groups)) do
+            self:drawPolygon(ingameMap, poly, 0.15, 0.68, 0.84, 0.85, thin)
         end
     end
     if self.selectedField ~= nil then
-        self:drawPolygon(ingameMap, self.selectedField.polygon, 0.45, 0.85, 0.20, 1.0, thick)
+        for _, poly in ipairs(FieldQueueMapFrame.outlinesFor(self.selectedField, vehicle, groups)) do
+            self:drawPolygon(ingameMap, poly, 0.45, 0.85, 0.20, 1.0, thick)
+        end
         -- The course on top of the outline: headland count and row direction are visible before
         -- the field is added, which is when a bad generation is cheapest to notice.
         local course = self:previewCourse(self.selectedField, vehicle)

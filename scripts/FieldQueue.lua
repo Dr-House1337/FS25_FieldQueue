@@ -1341,7 +1341,8 @@ function FieldQueue:startQueueFromJobs(vehicle, jobs, keepProgress)
             local entry = j.cpCourseName ~= nil and FieldQueueCourses.library[j.cpCourseName] or nil
             if course ~= nil and j.fieldKey ~= nil and not (entry ~= nil and entry.fromServer) then
                 conn:sendEvent(FQCourseSyncEvent.new(vehicle, j.fieldKey, j.courseWidth or 0,
-                    course, vehicle.getName ~= nil and vehicle:getName() or "?"))
+                    course, vehicle.getName ~= nil and vehicle:getName() or "?", nil,
+                    entry ~= nil and entry.boundary or nil))
                 sent = sent + 1
             end
         end
