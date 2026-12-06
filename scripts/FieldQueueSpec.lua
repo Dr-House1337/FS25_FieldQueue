@@ -29,6 +29,7 @@ function FieldQueueSpec.initSpecialization()
     schema:register(XMLValueType.STRING, base .. ".job(?)#fillTypeName",   "Fill type name")
     schema:register(XMLValueType.STRING, base .. ".job(?)#adWaitName",      "Combine-unloader crew wait marker")
     schema:register(XMLValueType.STRING, base .. ".job(?)#seedFruit",       "Crop a sowing machine is set to")
+    schema:register(XMLValueType.BOOL,   base .. ".job(?)#missionFull",     "On a contract field: work past 100 %")
     -- What the map page needs to show a restored queue back; absent from older saves.
     schema:register(XMLValueType.STRING, base .. ".job(?)#fieldKey",       "Field the job was built from")
     schema:register(XMLValueType.FLOAT,  base .. ".job(?)#courseWidth",    "Work width of the job's course")
@@ -408,6 +409,9 @@ function FieldQueueSpec:onUpdate(dt)
         FieldQueue:adoptResumedAdLeg(self, queue, dt)
         return
     end
+
+    -- A contract field: Courseplay ends at 100 % (FieldQueue:missionUpdate, "Contracts").
+    FieldQueue:missionUpdate(self, queue, dt)
 
     if queue.state == FieldQueue.STATE.AD_DRIVING
         or queue.state == FieldQueue.STATE.AD_RETURNING

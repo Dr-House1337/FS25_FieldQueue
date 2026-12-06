@@ -27,6 +27,13 @@ English and German.
 
 ## Also
 
+- **Unloaders for harvesters (experimental):** pick AutoDrive vehicles as a combine's or chopper's
+  crew (**U**); they follow it from field to field. They can get stuck or block a field entrance.
+- **Contracts:** on a field with a running contract the vehicle stops once the contract is done
+  (100 %), or works the whole field if you choose so.
+- Your own Courseplay courses can be used; single player syncs them, multiplayer has upload and
+  download buttons.
+- Merged fields are recognised from their course and worked once ("12+13").
 - A crop per field when a seeder is attached.
 - **Return at the end:** after the last field the vehicle drives there.
 - Saved lists, a fleet page with every vehicle's queue, a course library page.

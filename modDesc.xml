@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="no"?>
 <modDesc descVersion="108">
     <author>DrHouse</author>
-    <version>2.0.2.1</version>
+    <version>2.0.3.0</version>
     <title>
         <en>Field Queue</en>
         <de>Feld Warteschlange</de>
@@ -11,7 +11,9 @@
 
 - Click the fields on the map, press Start
 - Modes: fieldwork, forage wagon, fertilize, supplier
+- Unloaders for harvesters (EXPERIMENTAL: they can get stuck or block a field entrance)
 - Missing courses are generated at the start
+- Contracts: stops at 100 % or works the whole field
 - With a seeder attached: a crop per field
 - Return destination after the last field
 - Save and load lists, overview of all vehicles
@@ -22,7 +24,9 @@ Requires Courseplay and AutoDrive. Open with Alt+Q.]]></en>
 
 - Felder auf der Karte anklicken, Start drücken
 - Modi: Feldarbeit, Ladewagen, Düngen, Zubringer
+- Abfahrer für Drescher und Häcksler (EXPERIMENTELL: können sich festfahren oder Einfahrten blockieren)
 - Fehlende Kurse werden beim Start erstellt
+- Aufträge: bei 100 % aufhören oder ganzes Feld bearbeiten
 - Mit angehängter Sämaschine: Fruchtart pro Feld
 - Rückkehr-Ziel nach dem letzten Feld
 - Listen speichern und laden, Übersicht aller Fahrzeuge
@@ -123,5 +127,6 @@ Benötigt Courseplay und AutoDrive. Öffnen mit Alt+Q.]]></de>
         <sourceFile filename="scripts/FieldQueueCpSync.lua"/>
         <sourceFile filename="scripts/FieldQueueSaved.lua"/>
         <sourceFile filename="scripts/network/FQEvents.lua"/>
+        <sourceFile filename="scripts/FieldQueueShots.lua"/>
     </extraSourceFiles>
 </modDesc>

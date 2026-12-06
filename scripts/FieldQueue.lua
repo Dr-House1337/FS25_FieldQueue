@@ -34,10 +34,12 @@ FieldQueue.FINAL_UNLOAD_MIN_FILL = 0.05
 -- now only makes sure they reach a field after the harvester (see the combine-unloader block).
 -- false skips mode-5 jobs with a log line and runs the rest of the queue.
 --
--- CREW_ENABLED is the edition switch. The unloader crew needs a patched AutoDrive (waiting
--- unloaders parked at the field edge), so the public release ships without it: build-zip.ps1
--- -Release rewrites the line below to false. Off, the map page shows no crew row, key or list, a
--- crew kept in a savegame is never sent out, and stand-alone mode-5 jobs are skipped.
+-- CREW_ENABLED switches the unloader crew. It works best with the user's patched AutoDrive (waiting
+-- unloaders parked at the field edge); with a standard one AutoDrive's own field behaviour applies.
+-- Since 2026-12-06 the public release carries it, marked experimental in the game and the
+-- description. build-zip.ps1 -NoCrew rewrites the line below to false. Off, the map page shows no
+-- crew row, key or list, a crew kept in a savegame is never sent out, and stand-alone mode-5 jobs
+-- are skipped.
 FieldQueue.CREW_ENABLED = true
 FieldQueue.ENABLE_UNLOADER = FieldQueue.CREW_ENABLED
 
@@ -572,6 +574,7 @@ function FieldQueue.writeJobToXml(xmlFile, key, job)
     xmlFile:setValue(key .. "#fillTypeName",   job.fillTypeName or "")
     xmlFile:setValue(key .. "#adWaitName",     job.adWaitName or "")
     xmlFile:setValue(key .. "#seedFruit",      job.seedFruit or "")
+    xmlFile:setValue(key .. "#missionFull",    job.missionFull == true)
     -- Field and width are what the map page needs to show the job back after a reload.
     xmlFile:setValue(key .. "#fieldKey",       job.fieldKey or "")
     xmlFile:setValue(key .. "#courseWidth",    type(job.courseWidth) == "number" and job.courseWidth or 0)
@@ -605,6 +608,7 @@ function FieldQueue.readJobFromXml(xmlFile, key)
         fillTypeName   = xmlFile:getValue(key .. "#fillTypeName", ""),
         adWaitName     = xmlFile:getValue(key .. "#adWaitName", ""),
         seedFruit      = xmlFile:getValue(key .. "#seedFruit", ""),
+        missionFull    = xmlFile:getValue(key .. "#missionFull", false),
     })
 end
 
@@ -708,6 +712,7 @@ function FieldQueue:saveQueueToFile(vehicle, queueName)
         setXMLString(xmlFile, key .. "#fillTypeName",   job.fillTypeName or "")
         setXMLString(xmlFile, key .. "#adWaitName",     job.adWaitName or "")
         setXMLString(xmlFile, key .. "#seedFruit",      job.seedFruit or "")
+        setXMLBool(xmlFile,   key .. "#missionFull",    job.missionFull == true)
     end
     saveXMLFile(xmlFile)
     delete(xmlFile)
@@ -783,6 +788,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
         local fillType   = getXMLString(xmlFile, baseKey .. "#fillTypeName") or ""
         local adWait     = getXMLString(xmlFile, baseKey .. "#adWaitName") or ""  -- "" for pre-update recipes
         local seedFruit  = getXMLString(xmlFile, baseKey .. "#seedFruit") or ""
+        local missionFull = getXMLBool(xmlFile,  baseKey .. "#missionFull") == true
         table.insert(queue.jobs, self:buildJob(nil, {
             adTargetName   = adName,
             cpCourseName   = cpName,
@@ -793,6 +799,7 @@ function FieldQueue:loadSavedQueueIntoVehicle(vehicle, queueName)
             fillTypeName   = fillType,
             adWaitName     = adWait,
             seedFruit      = seedFruit,
+            missionFull    = missionFull,
         }))
         i = i + 1
     end
@@ -951,6 +958,8 @@ function FieldQueue:buildJob(vehicle, spec)
         -- The crop a sowing machine is set to before this field ("" = leave it as it is). A fruit
         -- type NAME, not an index: indices differ between maps and mod sets, names do not.
         seedFruit      = spec.seedFruit or "",
+        -- On a field with a contract: work on past 100 % to the end of the field (see "Contracts").
+        missionFull    = spec.missionFull == true,
         reverseOnField = reverseOnField,
         -- Which field this came from, when it was built from the map. Nothing in the runner reads
         -- it; it is here so a queue can later be re-resolved from fields rather than marker names.
@@ -1073,6 +1082,118 @@ function FieldQueue:applySeedForJob(vehicle, job)
     end
 end
 
+--------------------------------------------------------
+-- Contracts (FS25 field missions)
+--------------------------------------------------------
+-- A player asked (2026-12-06) that a queue stop working a contract field once the contract is at
+-- 100 %, instead of Courseplay doing the rest of the field for nothing.
+--
+-- How the game does it (dataS/scripts/missions, the SDK's gameSource.zip): the server works the
+-- completion out every 2.5 s (AbstractMission:updateTick) and keeps it in mission.completion; at
+-- 0.995 -- "displayed as 100 %" -- it finishes the mission itself (status FINISHED). A field
+-- mission's completion is fieldPercentageDone / AbstractMission.SUCCESS_FACTOR (0.95): 95 % of the
+-- field is 100 % of the contract. A harvest contract also counts what was delivered, so its overall
+-- completion cannot reach 100 % on the field: there the field part is what counts.
+--
+-- Only the values the game keeps are read. getCompletion()/getFieldCompletion() are never called:
+-- each call advances the game's partition-by-partition count. BetterContracts replaces
+-- getCompletion with its own factor; a contract it finishes earlier shows up as FINISHED, so the
+-- rule below works with and without it.
+--
+-- Stopping is Courseplay's own "work finished" (AIMessageSuccessFinishedJob -> onCpFinished), so
+-- everything after it runs as after a field Courseplay finished itself: the forage wagon's last
+-- unload, AutoDrive's hand-back, the next field.
+--
+-- Only a contract that reaches 100 % WHILE the job works the field stops it. One that was done
+-- when the job began is somebody else's work -- the contract was for cultivating, the job sows --
+-- and is left alone. A job set to "whole field" (job.missionFull) never stops.
+FieldQueue.MISSION_CHECK_MS = 2500
+FieldQueue.MISSION_DONE     = 0.995
+
+-- The contract of a farm on a map field, running or just finished, or nil.
+function FieldQueue.missionOnField(fieldKey, farmId)
+    if g_missionManager == nil or fieldKey == nil or farmId == nil then return nil end
+    local id = tonumber(tostring(fieldKey):match("^game:(%d+)$"))
+    if id == nil then return nil end
+    local ok, list = pcall(function() return g_missionManager:getMissionsByFarmId(farmId) end)
+    if not ok or type(list) ~= "table" then return nil end
+    for _, m in ipairs(list) do
+        if m ~= nil and m.farmId == farmId then
+            local active = (m.getIsRunning ~= nil and m:getIsRunning())
+                or (m.getIsFinished ~= nil and m:getIsFinished())
+            local okId, fid = pcall(function()
+                local f = m.field
+                if f == nil and m.getField ~= nil then f = m:getField() end
+                return f ~= nil and f:getId() or nil
+            end)
+            if active and okId and fid == id then return m end
+        end
+    end
+    return nil
+end
+
+-- Pure: is the contract's field work at 100 % as the game counts it?
+function FieldQueue.missionFieldDone(m, successFactor)
+    if m == nil then return false end
+    if m.getIsFinished ~= nil and m:getIsFinished() then return true end
+    local factor = tonumber(successFactor) or 0.95
+    local done = tonumber(m.fieldPercentageDone)
+    if done ~= nil and factor > 0 and done / factor >= FieldQueue.MISSION_DONE then return true end
+    local c = tonumber(m.completion)
+    return c ~= nil and c >= FieldQueue.MISSION_DONE
+end
+
+-- Server, every frame of a running queue (FieldQueueSpec:onUpdate): while Courseplay works a
+-- contract field, end the job once the contract reaches 100 %.
+function FieldQueue:missionUpdate(vehicle, queue, dt)
+    if queue == nil or not queue.isRunning then return end
+    local S = FieldQueue.STATE
+    if queue.state ~= S.CP_WORKING and queue.state ~= S.FIELD_CYCLE and queue.state ~= S.FERTILIZE_CYCLE then
+        return
+    end
+    queue.missionCheckMs = (queue.missionCheckMs or 0) + dt
+    if queue.missionCheckMs < FieldQueue.MISSION_CHECK_MS then return end
+    queue.missionCheckMs = 0
+
+    local ix = queue.currentJobIndex or 1
+    local job = queue.jobs ~= nil and queue.jobs[ix] or nil
+    if job == nil or job.missionFull == true then return end
+    local fieldKey = job.fieldKey or FieldQueue.jobFieldInfo(job)
+    local farm = vehicle.getOwnerFarmId ~= nil and vehicle:getOwnerFarmId() or nil
+    local m = FieldQueue.missionOnField(fieldKey, farm)
+    if m == nil then return end
+    local factor = (AbstractMission ~= nil and tonumber(AbstractMission.SUCCESS_FACTOR)) or 0.95
+    local done = FieldQueue.missionFieldDone(m, factor)
+
+    -- What this job found when it first looked: a contract done before it began is not its work.
+    local w = queue.missionWatch
+    if w == nil or w.jobIndex ~= ix or w.mission ~= m then
+        w = { jobIndex = ix, mission = m, doneAtStart = done }
+        queue.missionWatch = w
+        FieldQueue.vlog(string.format("[FieldQueue] %s: contract on %s, %s", vehicle:getFullName() or "vehicle",
+            tostring(fieldKey), done and "already done - left alone" or "stops at 100 %"))
+    end
+    if w.doneAtStart or w.stopped or not done then return end
+    if vehicle.getIsCpActive == nil or not vehicle:getIsCpActive() then return end   -- AutoDrive's turn
+
+    w.stopped = true
+    local f = FieldQueueFields ~= nil and FieldQueueFields:getField(fieldKey, vehicle) or nil
+    local text = string.format(
+        (g_i18n ~= nil and g_i18n:hasText("fq_notifMissionDone")) and g_i18n:getText("fq_notifMissionDone")
+            or "contract on field %s done - on to the next one",
+        f ~= nil and tostring(f.name) or tostring(fieldKey))
+    local name = vehicle:getFullName() or "vehicle"
+    print(string.format("[FieldQueue] %s: %s", name, text))
+    if g_currentMission ~= nil and g_currentMission.addIngameNotification ~= nil then
+        g_currentMission:addIngameNotification(FSBaseMission.INGAME_NOTIFICATION_INFO,
+            string.format("[FieldQueue] %s: %s", name, text))
+    end
+    if g_server ~= nil and FQNotifyEvent ~= nil then
+        g_server:broadcastEvent(FQNotifyEvent.new(string.format("%s: %s", name, text)))
+    end
+    pcall(function() vehicle:stopCurrentAIJob(AIMessageSuccessFinishedJob.new()) end)
+end
+
 -- Which field a job belongs to, and at what course width.
 --
 -- Jobs built on the map page carry both. Jobs restored from a savegame written before those were
@@ -1123,6 +1244,7 @@ function FieldQueue.draftFromJobs(jobs)
                 adReturnName = opt(job.adReturnName),
                 adWaitName   = opt(job.adWaitName),
                 seedFruit    = opt(job.seedFruit),
+                missionFull  = job.missionFull == true or nil,
                 courseWidth  = width,
             })
         end
@@ -3007,6 +3129,7 @@ function FieldQueue.jobsEqual(a, b)
         and same(a.adSecondName, b.adSecondName) and same(a.fillTypeName, b.fillTypeName)
         and same(a.adWaitName, b.adWaitName)
         and same(a.seedFruit, b.seedFruit)
+        and (a.missionFull == true) == (b.missionFull == true)
 end
 
 -- How many leading jobs two lists agree on. What "continue with changes" keys off: progress is
@@ -3037,6 +3160,7 @@ function FieldQueue.draftUnchangedPrefix(draft, jobs)
             and same(d.adSecondName, l.adSecondName) and same(d.fillTypeName, l.fillTypeName)
             and same(d.adWaitName, l.adWaitName)
             and same(d.seedFruit, l.seedFruit)
+            and (d.missionFull == true) == (l.missionFull == true)
             and (d.adTargetName == nil or d.adTargetName == l.adTargetName)
         -- A Courseplay course is chosen by its path; a stored variant by its width, and only a
         -- generated or captured one, never a Courseplay course that happens to share the width.

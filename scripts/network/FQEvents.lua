@@ -238,6 +238,7 @@ function FQStartFromJobsEvent:writeStream(streamId, connection)
         streamWriteString(streamId, j.fillTypeName or "")
         streamWriteString(streamId, j.adWaitName or "")
         streamWriteString(streamId, j.seedFruit or "")
+        streamWriteBool(streamId,   j.missionFull == true)
         streamWriteString(streamId, j.fieldKey or "")
         streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
     end
@@ -258,6 +259,7 @@ function FQStartFromJobsEvent:readStream(streamId, connection)
             fillTypeName = streamReadString(streamId),
             adWaitName   = streamReadString(streamId),
             seedFruit    = streamReadString(streamId),
+            missionFull  = streamReadBool(streamId),
             fieldKey     = streamReadString(streamId),
             courseWidth  = streamReadFloat32(streamId),
         }
@@ -956,6 +958,7 @@ function FQNet.writeQueue(streamId, q)
         streamWriteString(streamId, job.fillTypeName or "")
         streamWriteString(streamId, job.adWaitName or "")
         streamWriteString(streamId, job.seedFruit or "")
+        streamWriteBool(streamId,   job.missionFull == true)
         -- So a client's map page can show the queue back (see FieldQueue.draftFromJobs).
         streamWriteString(streamId, job.fieldKey or "")
         streamWriteFloat32(streamId, type(job.courseWidth) == "number" and job.courseWidth or 0)
@@ -986,6 +989,7 @@ function FQNet.readQueue(streamId)
             fillTypeName   = streamReadString(streamId),
             adWaitName     = streamReadString(streamId),
             seedFruit      = streamReadString(streamId),
+            missionFull    = streamReadBool(streamId),
             fieldKey       = streamReadString(streamId),
             courseWidth    = streamReadFloat32(streamId),
         }
@@ -1040,6 +1044,7 @@ function FQNet.writeSavedJobs(streamId, jobs)
         streamWriteString(streamId, j.adWaitName or "")
         streamWriteString(streamId, j.adReturnName or "")
         streamWriteString(streamId, j.seedFruit or "")
+        streamWriteBool(streamId,   j.missionFull == true)
         streamWriteFloat32(streamId, type(j.courseWidth) == "number" and j.courseWidth or 0)
         streamWriteString(streamId, j.cpCourse or "")
     end
@@ -1058,6 +1063,7 @@ function FQNet.readSavedJobs(streamId)
             adWaitName   = optString(streamReadString(streamId)),
             adReturnName = optString(streamReadString(streamId)),
             seedFruit    = optString(streamReadString(streamId)),
+            missionFull  = streamReadBool(streamId) or nil,
             courseWidth  = streamReadFloat32(streamId),
             cpCourse     = optString(streamReadString(streamId)),
         }

@@ -98,6 +98,12 @@
         <text name="fq_mapLblFill" text="Füllgut"/>
         <text name="fq_mapLblSeed" text="Fruchtart"/>
         <text name="fq_mapSeedKeep" text="wie eingestellt (%s)"/>
+        <text name="fq_mapLblMission" text="Auftrag (%d %%)"/>
+        <text name="fq_mapLblMissionDone" text="Auftrag (erledigt)"/>
+        <text name="fq_mapMissionStop" text="bei 100 % beenden"/>
+        <text name="fq_mapMissionFull" text="ganzes Feld bearbeiten"/>
+        <text name="fq_mapRowMissionFull" text="ganzes Feld"/>
+        <text name="fq_notifMissionDone" text="Auftrag auf Feld %s erledigt - weiter"/>
         <text name="fq_mapFillKeep" text="wie in AutoDrive eingestellt"/>
         <text name="fq_mapLblCourse" text="Kurs"/>
         <text name="fq_mapRoleUnload" text="Abladen bei"/>
@@ -269,7 +275,8 @@
         <text name="fq_mapLblCrew" text="Abfahrer"/>
         <text name="fq_mapCrewNone" text="keine"/>
         <text name="fq_mapCrewSummary" text="%d  -&gt;  %s"/>
-        <text name="fq_mapCrewTitle" text="Abfahrer – %s"/>
+        <text name="fq_mapCrewTitle" text="Abfahrer (experimentell) – %s"/>
+        <text name="fq_mapCrewExperimental" text="Experimentell: Abfahrer können sich festfahren oder eine Feldeinfahrt blockieren - im Auge behalten."/>
         <text name="fq_mapCrewDumpRow" text="Abkippen bei: %s   (ändern)"/>
         <text name="fq_mapCrewAdded" text="%s ist jetzt Abfahrer"/>
         <text name="fq_mapCrewRemoved" text="%s entfernt"/>

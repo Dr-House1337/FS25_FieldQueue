@@ -98,6 +98,12 @@
         <text name="fq_mapLblFill" text="Fill type"/>
         <text name="fq_mapLblSeed" text="Crop"/>
         <text name="fq_mapSeedKeep" text="as set (%s)"/>
+        <text name="fq_mapLblMission" text="Contract (%d %%)"/>
+        <text name="fq_mapLblMissionDone" text="Contract (done)"/>
+        <text name="fq_mapMissionStop" text="stop at 100 %"/>
+        <text name="fq_mapMissionFull" text="work the whole field"/>
+        <text name="fq_mapRowMissionFull" text="whole field"/>
+        <text name="fq_notifMissionDone" text="contract on field %s done - on to the next one"/>
         <text name="fq_mapFillKeep" text="as set in AutoDrive"/>
         <text name="fq_mapLblCourse" text="Course"/>
         <text name="fq_mapRoleUnload" text="Unload at"/>
@@ -269,7 +275,8 @@
         <text name="fq_mapLblCrew" text="Unloaders"/>
         <text name="fq_mapCrewNone" text="none"/>
         <text name="fq_mapCrewSummary" text="%d  -&gt;  %s"/>
-        <text name="fq_mapCrewTitle" text="Unloaders - %s"/>
+        <text name="fq_mapCrewTitle" text="Unloaders (experimental) - %s"/>
+        <text name="fq_mapCrewExperimental" text="Experimental: unloaders can get stuck or block a field entrance - keep an eye on them."/>
         <text name="fq_mapCrewDumpRow" text="Dump at: %s   (change)"/>
         <text name="fq_mapCrewAdded" text="%s is now an unloader"/>
         <text name="fq_mapCrewRemoved" text="%s removed"/>

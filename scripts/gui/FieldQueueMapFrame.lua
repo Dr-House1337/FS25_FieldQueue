@@ -1256,6 +1256,7 @@ function FieldQueueMapFrame:selectField(field)
         self.selectedFieldKey = newKey
         self.chosenTarget = nil
         self.chosenCourseWidth = nil
+        self.chosenMission = nil   -- a new field: back to the default, stop at 100 %
     end
     self.selectedField = field
     self:refreshPanel()
@@ -1295,6 +1296,7 @@ function FieldQueueMapFrame:editQueueEntry(index)
     self.chosenFill        = job.fillTypeName
     self.chosenWait        = job.adWaitName
     self.chosenSeed        = job.seedFruit
+    self.chosenMission     = job.missionFull and "full" or nil
     -- nil: this vehicle's default, the row's first entry. A Courseplay course by its key.
     self.chosenCourseWidth = job.cpCourse ~= nil and FieldQueueCourses.cpKey(job.cpCourse) or job.courseWidth
     -- The mode row. A mode no longer offered (the old stand-alone unloader) cannot be shown there,
@@ -1364,6 +1366,7 @@ function FieldQueueMapFrame:applyEdit()
     job.seedFruit    = self:effectiveSeed()
     job.courseWidth  = courseWidth
     job.cpCourse     = cpCourse
+    if self.missionRowShown then job.missionFull = self.chosenMission == "full" or nil end
     self:setStatus(string.format(i18n("fq_mapEdited", "%d. %s updated"),
         self.editIndex, tostring(self.selectedField.name)))
 end
@@ -1423,6 +1426,7 @@ function FieldQueueMapFrame:onClickAddField()
         seedFruit    = self:effectiveSeed(),
         courseWidth  = courseWidth,
         cpCourse     = cpCourse,
+        missionFull  = (self.missionRowShown and self.chosenMission == "full") or nil,
     })
     self.queueIndex = #self.queue
     self:setStatus(string.format("Added %s  (%d in queue)", field.name, #self.queue))
@@ -1796,6 +1800,7 @@ function FieldQueueMapFrame:buildAndStart(vehicle, width, keepProgress, source)
             adReturnName = job.adReturnName,
             adWaitName   = job.adWaitName,
             seedFruit    = job.seedFruit,
+            missionFull  = job.missionFull == true,
             fieldKey     = key,        -- kept so a saved queue can be rebuilt from fields later
             -- The width the course actually exists at. Carried so a client can ship the right
             -- course to a server and the server can file it under the same library key; without
@@ -2011,6 +2016,11 @@ function FieldQueueMapFrame:openPicker(role)
             or (self.pickerLabel or i18n("fq_mapLblTarget", "Destination"))
     end
     if self.pickerTitle ~= nil then self.pickerTitle:setText(label) end
+    if role == "crew" then
+        -- Experimental, and said so where the crew is chosen (2026-12-06, released with it).
+        self:setStatus(i18n("fq_mapCrewExperimental",
+            "Experimental: unloaders can get stuck or block a field entrance - keep an eye on them."))
+    end
     if self.pickSearch ~= nil then self.pickSearch:setText("") end
     if self.pickList ~= nil then self.pickList:setDataSource(self) end
 
@@ -2383,6 +2393,42 @@ function FieldQueueMapFrame:refreshSettings()
         self.seedChoices = nil
     end
 
+    -- Contract: only on a field with a contract of this farm, in a mode Courseplay works. By
+    -- default a job ends there at 100 % (FieldQueue:missionUpdate); the row offers the whole field.
+    local farm = (vehicle ~= nil and vehicle.getOwnerFarmId ~= nil) and vehicle:getOwnerFarmId()
+        or (g_currentMission ~= nil and g_currentMission.getFarmId ~= nil and g_currentMission:getFarmId()) or nil
+    local contract = (field ~= nil and not mode.noCourse) and FieldQueue.missionOnField(field.key, farm) or nil
+    self.missionRowShown = contract ~= nil
+    if self.missionSlotY == nil and self.rowMission ~= nil and self.rowMission.position ~= nil then
+        self.missionSlotY = self.rowMission.position[2]
+    end
+    if self.rowMission ~= nil then
+        self.rowMission:setVisible(self.missionRowShown)
+        if self.missionRowShown and self.seedSlots ~= nil and #self.seedSlots == 3 and self.missionSlotY ~= nil then
+            local firstFree = (needsFill or needsWait) and 3 or ((needsSecond or showCrew) and 2 or 1)
+            local slot = self.seedRowShown and firstFree + 1 or firstFree
+            local y = ({ self.seedSlots[1], self.seedSlots[2], self.seedSlots[3], self.missionSlotY })[slot]
+            if y ~= nil and self.rowMission.position ~= nil and self.rowMission.position[2] ~= y then
+                self.rowMission:setPosition(nil, y)
+            end
+        end
+    end
+    if self.missionRowShown then
+        self.missionChoices = {
+            { name = nil,    label = i18n("fq_mapMissionStop", "stop at 100 %") },
+            { name = "full", label = i18n("fq_mapMissionFull", "work the whole field") },
+        }
+        self:applyChoices(self.missionOption, self.missionChoices, self.chosenMission)
+        if self.lblMission ~= nil then
+            local finished = contract.getIsFinished ~= nil and contract:getIsFinished()
+            self.lblMission:setText(finished and i18n("fq_mapLblMissionDone", "Contract (done)")
+                or string.format(i18n("fq_mapLblMission", "Contract (%d %%)"),
+                    math.floor((tonumber(contract.completion) or 0) * 100 + 0.5)))
+        end
+    else
+        self.missionChoices = nil
+    end
+
     -- Course: what this vehicle drives here by default first (FieldQueueCourses:defaultFor) -- its
     -- own width, or for a pickup the swather's course -- so a field is never queued with another
     -- machine's course by accident. It used to preselect the first stored variant, the widest: a
@@ -2502,6 +2548,9 @@ function FieldQueueMapFrame:readSettings()
     local previousSeed = self.chosenSeed
     if self.seedRowShown then
         self.chosenSeed = pick(self.seedOption, self.seedChoices)
+    end
+    if self.missionRowShown then
+        self.chosenMission = pick(self.missionOption, self.missionChoices)
     end
     -- Realistic Seeder sells seed per crop ("SEEDS_WHEAT") and locks the seeder to whatever crop is
     -- in the hopper, so a refill must load the crop's own seed. A newly picked crop brings its seed
@@ -2642,6 +2691,8 @@ function FieldQueueMapFrame:refreshPanel()
         -- The crop, when one is set: a sowing round mixes crops, and the list is where you check it.
         local seed = FieldQueueMapFrame.seedTitle(job.seedFruit)
         local seedLabel = seed ~= nil and ("  " .. seed) or ""
+        -- Only the exception is named: on a contract field the default is to stop at 100 %.
+        if job.missionFull then seedLabel = seedLabel .. "  " .. i18n("fq_mapRowMissionFull", "whole field") end
         table.insert(self.queueRows,
             string.format("%s%d.  %s%s%s%s%s", mark, i, tostring(name), area, modeLabel, widthLabel, seedLabel))
     end

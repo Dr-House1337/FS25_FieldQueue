@@ -118,6 +118,14 @@
                 <Text profile="fq_settingTitle" id="lblSeed" text="" />
             </Bitmap>
 
+            <!-- Contract: only on a field with a running contract of this farm. Like the crop row it
+                 moves up into the first free slot, from rowSecond's down to this one. -->
+            <Bitmap profile="fq_settingRow" position="0px -396px" id="rowMission">
+                <MultiTextOption profile="fq_settingOption" id="missionOption"
+                                 onClick="onSettingChanged" />
+                <Text profile="fq_settingTitle" id="lblMission" text="" />
+            </Bitmap>
+
             <ThreePartBitmap profile="fq_mapSeparator" position="0px -436px" />
 
             <!-- The queue itself: the ordered list of fields this vehicle will work. Taller than

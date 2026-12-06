@@ -84,6 +84,7 @@ function FieldQueueSaved:save(name, jobs, crewDump)
             adWaitName   = j.adWaitName,
             adReturnName = j.adReturnName,
             seedFruit    = j.seedFruit,
+            missionFull  = j.missionFull == true or nil,
             -- Only a deliberately chosen variant is kept; "generate" is a decision to remake the
             -- course, and re-running it later should generate for whatever vehicle is used then.
             courseWidth  = (type(j.courseWidth) == "number") and j.courseWidth or nil,
@@ -162,6 +163,7 @@ local function getSchema()
     schema:register(XMLValueType.STRING, job .. "#adWaitName",   "Wait point")
     schema:register(XMLValueType.STRING, job .. "#adReturnName", "Return destination")
     schema:register(XMLValueType.STRING, job .. "#seedFruit",    "Crop for a sowing machine")
+    schema:register(XMLValueType.BOOL,   job .. "#missionFull",  "On a contract field: work past 100 %")
     schema:register(XMLValueType.FLOAT,  job .. "#courseWidth",  "Chosen course width")
     schema:register(XMLValueType.STRING, job .. "#cpCourse",     "Chosen Courseplay course (its path)")
     xmlSchema = schema
@@ -190,6 +192,7 @@ function FieldQueueSaved:store()
             if j.adWaitName   ~= nil then xmlFile:setValue(key .. "#adWaitName",   j.adWaitName) end
             if j.adReturnName ~= nil then xmlFile:setValue(key .. "#adReturnName", j.adReturnName) end
             if j.seedFruit    ~= nil then xmlFile:setValue(key .. "#seedFruit",    j.seedFruit) end
+            if j.missionFull  then xmlFile:setValue(key .. "#missionFull", true) end
             if j.courseWidth  ~= nil then xmlFile:setValue(key .. "#courseWidth",  j.courseWidth) end
             if j.cpCourse     ~= nil then xmlFile:setValue(key .. "#cpCourse",     j.cpCourse) end
         end
@@ -238,6 +241,7 @@ function FieldQueueSaved:load()
                 adWaitName   = xmlFile:getValue(key .. "#adWaitName"),
                 adReturnName = xmlFile:getValue(key .. "#adReturnName"),
                 seedFruit    = xmlFile:getValue(key .. "#seedFruit"),
+                missionFull  = xmlFile:getValue(key .. "#missionFull") == true or nil,
                 courseWidth  = xmlFile:getValue(key .. "#courseWidth"),
                 cpCourse     = xmlFile:getValue(key .. "#cpCourse"),
             })
