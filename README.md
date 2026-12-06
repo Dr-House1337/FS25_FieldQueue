@@ -35,11 +35,4 @@ English and German.
 
 Console: `fqDebug` (status), `fqVerbose` (detailed log), `fqFields`, `fqCourses`.
 
-## Building
-
-- `tools\build-zip.ps1`: own build, with the harvester's unloader crew; installs into the mods folder.
-- `tools\build-zip.ps1 -Release`: public edition into `..\Release\`, without the unloader crew (it
-  needs a patched AutoDrive).
-- `lua tools\test\run.lua`: tests.
-
 Author: DrHouse. Thanks to the Courseplay and AutoDrive teams.
