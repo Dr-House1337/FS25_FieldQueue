@@ -7,6 +7,8 @@ Requires [Courseplay](https://github.com/Courseplay/Courseplay_FS25) and
 [AutoDrive](https://github.com/Stephan-S/FS25_AutoDrive), with an AutoDrive destination at each field.
 English and German.
 
+**Download:** the mod zip is attached to each [release](https://github.com/Dr-House1337/FS25_FieldQueue/releases).
+
 ## Use
 
 1. **Alt+Q** opens the menu on the map page.
@@ -29,7 +31,7 @@ English and German.
 - **Return at the end:** after the last field the vehicle drives there.
 - Saved lists, a fleet page with every vehicle's queue, a course library page.
 - A stopped queue continues where it was, also after loading a savegame.
-- Multiplayer and dedicated servers. Server and players need the same version.
+- Multiplayer and dedicated servers.
 
 Console: `fqDebug` (status), `fqVerbose` (detailed log), `fqFields`, `fqCourses`.
 
